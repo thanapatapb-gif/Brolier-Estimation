@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Farm BOQ Estimation — Dashboard</title>
+<link rel="preconnect" href="https://rsms.me/">
+<link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+<link rel="stylesheet" href="/static/css/style.css?v=val6">
+</head>
+<body>
+
+<div class="app-shell" data-view="dashboard">
+
+  <!-- ══════════════════════════════════════════ SIDEBAR -->
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-icon">🐔</div>
+      <div>
+        <div class="brand-name">Farm BOQ</div>
+        <div class="brand-sub">Estimation</div>
+      </div>
+    </div>
+
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Workspace</div>
+      <button type="button" class="nav-item active" data-view="dashboard">
+        <span class="nav-icon">▣</span><span>Dashboard</span>
+      </button>
+      <button type="button" class="nav-item" data-view="upload">
+        <span class="nav-icon">📤</span><span>Upload PDF</span>
+      </button>
+      <button type="button" class="nav-item" data-view="boq">
+        <span class="nav-icon">📋</span><span>Final BOQ</span>
+      </button>
+      <button type="button" class="nav-item" data-view="export">
+        <span class="nav-icon">⬇</span><span>Export</span>
+      </button>
+
+      <div class="nav-section-label">Main Systems</div>
+      <button type="button" class="nav-item" data-view="sys-food_equipment" data-title="Feeding System">
+        <span class="nav-icon">🍽️</span><span>Feeding</span>
+      </button>
+      <button type="button" class="nav-item" data-view="sys-silo" data-title="Silo Feeding System">
+        <span class="nav-icon">🌾</span><span>Silo Feeding</span>
+      </button>
+      <button type="button" class="nav-item" data-view="sys-water" data-title="Water System">
+        <span class="nav-icon">💧</span><span>Water</span>
+      </button>
+      <button type="button" class="nav-item" data-view="sys-evaporation" data-title="Evaporation System">
+        <span class="nav-icon">❄️</span><span>Evaporation</span>
+      </button>
+      <button type="button" class="nav-item" data-view="sys-circulation_fan" data-title="Circulation Fan">
+        <span class="nav-icon">🌀</span><span>Circulation Fan</span>
+      </button>
+      <button type="button" class="nav-item" data-view="sys-fan" data-title="Main Exhaust Fan">
+        <span class="nav-icon">💨</span><span>Fan</span>
+      </button>
+      <button type="button" class="nav-item" data-view="sys-heater" data-title="Heater System">
+        <span class="nav-icon">🔥</span><span>Heat</span>
+      </button>
+
+      <div class="nav-section-label">Database</div>
+      <button type="button" class="nav-item" data-view="db-food_equipment" data-title="Formula · Feeding">
+        <span class="nav-icon">🍽️</span><span>Feeding Formula</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db-silo" data-title="Formula · Silo">
+        <span class="nav-icon">🌾</span><span>Silo Formula</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db-water" data-title="Formula · Water">
+        <span class="nav-icon">💧</span><span>Water Formula</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db-evaporation" data-title="Formula · Evaporation">
+        <span class="nav-icon">❄️</span><span>Evap Formula</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db-circulation_fan" data-title="Formula · Circulation Fan">
+        <span class="nav-icon">🌀</span><span>Circ Fan Formula</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db-fan" data-title="Formula · Main Fan">
+        <span class="nav-icon">💨</span><span>Fan Formula</span>
+      </button>
+      <button type="button" class="nav-item" data-view="db-heater" data-title="Formula · Heater">
+        <span class="nav-icon">🔥</span><span>Heat Formula</span>
+      </button>
+
+      <div class="nav-section-label">History</div>
+      <button type="button" class="nav-item" data-view="history" data-title="Saved Farms">
+        <span class="nav-icon">📁</span><span>Saved Farms</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-profile">
+      <div class="avatar">EN</div>
+      <div>
+        <div class="profile-name">Engineer</div>
+        <div class="profile-role">BOQ Estimator</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ══════════════════════════════════════════ MAIN -->
+  <main class="main-content">
+
+    <!-- ─── Topbar ─── -->
+    <div class="topbar">
+      <div class="topbar-title-block">
+        <h1 class="page-title">Dashboard</h1>
+        <div class="page-subtitle">ระบบประเมินอุปกรณ์ฟาร์มไก่เนื้อ — Bill of Quantities</div>
+      </div>
+      <div class="section-actions">
+        <span id="file-badge" class="file-badge"></span>
+        <button type="button" id="validation-badge" class="val-badge val-ok" title="ตรวจสอบข้อมูล input">
+          <span class="val-icon">✓</span>
+          <span class="val-label">Input OK</span>
+          <span class="val-count hidden">0</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ─── Validation Drawer (right slide-in) ─── -->
+    <aside id="validation-drawer" class="val-drawer hidden" aria-hidden="true">
+      <header class="val-drawer-head">
+        <h3>การตรวจสอบข้อมูล</h3>
+        <button type="button" id="val-close" class="val-close" aria-label="ปิด">×</button>
+      </header>
+      <div class="val-summary" id="val-summary"></div>
+      <div class="val-list" id="val-list"></div>
+    </aside>
+    <div id="val-drawer-backdrop" class="val-backdrop hidden"></div>
+
+    <!-- ─── KPI Cards ─── -->
+    <div class="kpi-row" id="kpi-row">
+      <div class="kpi-card kpi-area">
+        <div class="kpi-label">พื้นที่โรงเรือน</div>
+        <div class="kpi-val" id="kpi-area">—</div>
+        <div class="kpi-unit">ตร.ม.</div>
+      </div>
+      <div class="kpi-card kpi-items">
+        <div class="kpi-label">รายการ BOQ</div>
+        <div class="kpi-val" id="kpi-boq-items">—</div>
+        <div class="kpi-unit">รายการ</div>
+      </div>
+      <div class="kpi-card kpi-nipples">
+        <div class="kpi-label">Nipple รวม</div>
+        <div class="kpi-val" id="kpi-nipples">—</div>
+        <div class="kpi-unit">ตัว</div>
+      </div>
+      <div class="kpi-card kpi-pans">
+        <div class="kpi-label">จานอาหารรวม</div>
+        <div class="kpi-val" id="kpi-pans">—</div>
+        <div class="kpi-unit">จาน</div>
+      </div>
+      <div class="kpi-card kpi-systems">
+        <div class="kpi-label">ระบบที่พบใน PDF</div>
+        <div class="kpi-val" id="kpi-systems">—</div>
+        <div class="kpi-unit">/ 7 ระบบ</div>
+      </div>
+    </div>
+
+  <!-- ─── SECTION A: Upload + Status ─── -->
+  <section id="section-upload" class="content-section">
+    <div class="section-head">
+      <div>
+        <div class="section-title">Upload Plan & Status</div>
+        <div class="section-subtitle">อัพโหลดแบบ PDF (Top View) ระบบจะวิเคราะห์อัตโนมัติ</div>
+      </div>
+    </div>
+
+    <div class="content-card">
+      <div id="drop-zone" class="drop-zone">
+        <div id="drop-idle">
+          <div class="drop-icon">📄</div>
+          <div class="drop-title">ลากไฟล์ PDF มาวางที่นี่</div>
+          <div class="drop-sub">หรือ</div>
+          <div class="upload-btn-row">
+            <label class="btn btn-outline" for="file-input">เลือกไฟล์</label>
+            <button type="button" id="btn-demo" class="btn btn-demo">✨ ลองใช้ข้อมูลตัวอย่าง</button>
+          </div>
+          <input type="file" id="file-input" accept=".pdf" hidden>
+          <div class="drop-hint">รองรับเฉพาะไฟล์ PDF ขนาดไม่เกิน 50 MB</div>
+        </div>
+        <div id="drop-loading" class="hidden" style="text-align:center;padding:14px;">
+          <div class="spinner"></div>
+          <div class="loading-text">กำลังวิเคราะห์ PDF...</div>
+        </div>
+      </div>
+
+      <div id="upload-error" class="error-box hidden"></div>
+
+      <!-- Status badges (filled by JS after upload) -->
+      <div class="status-strip" id="detection-grid">
+        <span class="status-chip missing"><span class="status-chip-icon">○</span>ยังไม่อัพโหลดไฟล์</span>
+      </div>
+      <div class="detection-note" id="detection-note"></div>
+    </div>
+
+    <!-- ─── PDF Data Summary: ข้อมูลที่อ่านจากแบบ ─── -->
+    <div class="content-card pdf-summary-card hidden" id="pdf-summary-card">
+      <div class="section-head" style="margin-bottom:8px;">
+        <div>
+          <div class="section-title" style="font-size:15px;">📋 ข้อมูลที่อ่านจากแบบ PDF</div>
+          <div class="section-subtitle" id="pdf-summary-sub">รายการตัวเลขที่ระบบดึงมาจากไฟล์</div>
+        </div>
+        <div class="section-actions">
+          <span class="pdf-summary-count" id="pdf-summary-count">0 ฟิลด์</span>
+        </div>
+      </div>
+      <div class="pdf-summary-grid" id="pdf-summary-grid"></div>
+      <div class="pdf-summary-empty" id="pdf-summary-empty">
+        ยังไม่มีข้อมูลจาก PDF — อัพโหลดไฟล์เพื่อให้ระบบดึงค่าให้อัตโนมัติ
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── Detection Summary (legacy hook — hidden, kept for JS compat) ─── -->
+  <section id="section-detection" class="hidden"></section>
+
+  <!-- ─── SECTION B: Engineering Parameters ─── -->
+  <section id="section-params" class="content-section hidden">
+    <div class="section-head">
+      <div>
+        <div class="section-title">Engineering Parameters</div>
+        <div class="section-subtitle">ตรวจสอบและแก้ไขตัวแปรการคำนวณ — ค่าจาก PDF จะถูกเติมอัตโนมัติ</div>
+      </div>
+    </div>
+
+    <div class="params-grid">
+
+      <!-- โรงเรือน -->
+      <div class="param-card" data-system="building">
+        <div class="card-header">🏠 ขนาดโรงเรือน</div>
+        <div class="card-body">
+          <div class="field-row">
+            <label>ความกว้าง (ม.)</label>
+            <input type="number" id="p-width" step="0.01" min="0">
+          </div>
+          <div class="field-row">
+            <label>ความยาว (ม.)</label>
+            <input type="number" id="p-length" step="0.01" min="0">
+          </div>
+          <div class="field-row">
+            <label>ความสูง (ม.)</label>
+            <input type="number" id="p-height" step="0.01" min="0">
+          </div>
+          <div class="computed-row">
+            <span>พื้นที่</span>
+            <span id="c-area" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>ปริมาตร</span>
+            <span id="c-volume" class="computed-val">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ระบบอาหาร -->
+      <div class="param-card param-card-wide" data-system="food_equipment">
+        <div class="card-header">🍽️ ระบบให้อาหาร (จาน KPI)</div>
+        <div class="card-body">
+
+          <!-- ขนาดเฉพาะระบบอาหาร -->
+          <div class="field-section">📏 ขนาดไลน์อาหาร <span style="font-size:11px;color:var(--gray-600);font-weight:400">(ว่าง = ใช้ค่าโรงเรือน)</span></div>
+          <div class="field-row">
+            <label>กว้าง (ม.)</label>
+            <input type="number" id="p-food-width" step="0.01" min="0" placeholder="—">
+          </div>
+          <div class="field-row">
+            <label>ยาว (ม.)</label>
+            <input type="number" id="p-food-length" step="0.01" min="0" placeholder="—">
+          </div>
+          <div class="field-row">
+            <label>สูง (ม.)</label>
+            <input type="number" id="p-food-height" step="0.01" min="0" placeholder="—">
+          </div>
+
+          <!-- Basic params -->
+          <div class="field-row">
+            <label>จำนวนแถว</label>
+            <input type="number" id="p-pan-rows" step="1" min="1">
+          </div>
+          <div class="field-row">
+            <label>จานต่อแถว</label>
+            <input type="number" id="p-pans-per-row" step="1" min="1">
+          </div>
+          <div class="computed-row">
+            <span>รวมจานทั้งหมด</span>
+            <span id="c-total-pans" class="computed-val highlight">—</span>
+          </div>
+
+          <!-- Formula variables -->
+          <div class="field-section">⚙️ ตัวแปรสูตรคำนวณ</div>
+
+          <div class="field-row">
+            <label>ช่วงห่างจุดแขวน</label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-hanger-spacing" step="0.5" min="1" value="3">
+              <span class="unit-label">ม.</span>
+            </div>
+          </div>
+
+          <div class="choice-row">
+            <label>ท่อส่งอาหาร 12 ฟุต — จำนวนรู</label>
+            <div class="choice-group" id="cg-holes">
+              <button type="button" class="choice-btn" data-group="holes_per_tube" data-val="2">2 รู</button>
+              <button type="button" class="choice-btn" data-group="holes_per_tube" data-val="3">3 รู</button>
+              <button type="button" class="choice-btn" data-group="holes_per_tube" data-val="4">4 รู</button>
+              <button type="button" class="choice-btn active" data-group="holes_per_tube" data-val="5">5 รู</button>
+            </div>
+          </div>
+
+          <div class="choice-row">
+            <label>สกรูเกลียวอาหาร (ฟุต/ม้วน)</label>
+            <div class="choice-group" id="cg-auger">
+              <button type="button" class="choice-btn active" data-group="auger_feet" data-val="385">385 ฟุต</button>
+              <button type="button" class="choice-btn" data-group="auger_feet" data-val="390">390 ฟุต</button>
+            </div>
+          </div>
+
+          <div class="choice-row">
+            <label>ชนิดจุดแขวนท่อ</label>
+            <div class="choice-group" id="cg-hanger-type">
+              <button type="button" class="choice-btn active" data-group="hanger_type" data-val="plate">แผ่นแขวนรอก 4.5 ซม.</button>
+              <button type="button" class="choice-btn" data-group="hanger_type" data-val="hook">ตะขอเกลียวปล่อย 3/16"</button>
+            </div>
+          </div>
+
+          <!-- Computed formula results -->
+          <div class="field-section" style="margin-top:8px">📊 ผลคำนวณสูตร <span style="font-size:11px;font-weight:400;color:var(--gray-600)">(อ้างอิงจาก PDF)</span></div>
+          <div class="computed-row">
+            <span>ท่อส่งอาหาร/แถว</span>
+            <span id="c-tubes-per-row" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>จุดแขวนรวม</span>
+            <span id="c-hangers" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>สปริงดึงสลิง</span>
+            <span id="c-springs" class="computed-val">—</span>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ระบบน้ำ -->
+      <div class="param-card param-card-wide" data-system="water">
+        <div class="card-header">💧 ระบบให้น้ำ (Nipple KPI)</div>
+        <div class="card-body">
+
+          <!-- ขนาดเฉพาะระบบน้ำ -->
+          <div class="field-section">📏 ขนาดไลน์น้ำ <span style="font-size:11px;color:var(--gray-600);font-weight:400">(ว่าง = ใช้ค่าโรงเรือน)</span></div>
+          <div class="field-row">
+            <label>กว้าง (ม.)</label>
+            <input type="number" id="p-water-width" step="0.01" min="0" placeholder="—">
+          </div>
+          <div class="field-row">
+            <label>ยาว (ม.)</label>
+            <input type="number" id="p-water-length" step="0.01" min="0" placeholder="—">
+          </div>
+          <div class="field-row">
+            <label>สูง (ม.)</label>
+            <input type="number" id="p-water-height" step="0.01" min="0" placeholder="—">
+          </div>
+
+          <!-- Basic params -->
+          <div class="field-row">
+            <label>จำนวนไลน์</label>
+            <input type="number" id="p-nipple-lines" step="1" min="1">
+          </div>
+          <div class="field-row">
+            <label>Nipple ต่อไลน์</label>
+            <input type="number" id="p-nipples-per-line" step="1" min="1">
+          </div>
+          <div class="computed-row">
+            <span>รวม Nipple ทั้งหมด</span>
+            <span id="c-total-nipples" class="computed-val highlight">—</span>
+          </div>
+
+          <!-- Formula variables -->
+          <div class="field-section">⚙️ ตัวแปรสูตรคำนวณ</div>
+
+          <div class="field-row">
+            <label>ช่วงห่างจุดแขวน</label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-nipple-hanger-spacing" step="0.5" min="1" value="3">
+              <span class="unit-label">ม.</span>
+            </div>
+          </div>
+
+          <div class="choice-row">
+            <label>ท่อพีวีซี 4 ม. — จำนวนรู</label>
+            <div class="choice-group choice-group-wrap" id="cg-nipple-holes">
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="8">8</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="9">9</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="10">10</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="12">12</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="14">14</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="16">16</button>
+              <button type="button" class="choice-btn active" data-group="nipple_holes" data-val="18">18</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="20">20</button>
+            </div>
+            <div id="nipple-code-hint" style="font-size:11px;color:var(--gray-600);margin-top:4px;">รหัส: 2100101121</div>
+          </div>
+
+          <!-- Computed formula results -->
+          <div class="field-section" style="margin-top:8px">📊 ผลคำนวณสูตร <span style="font-size:11px;font-weight:400;color:var(--gray-600)">(อ้างอิงจาก PDF)</span></div>
+          <div class="computed-row">
+            <span>ท่อ Nipple/ไลน์</span>
+            <span id="c-nipple-tubes" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>จุดแขวนรวม</span>
+            <span id="c-nipple-hangers" class="computed-val">—</span>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ระบบ Heater -->
+      <div class="param-card param-card-wide" data-system="heater">
+        <div class="card-header">🔥 ระบบ Heater (L.B. WHITE)</div>
+        <div class="card-body">
+
+          <div class="field-row">
+            <label>จำนวน L.B. WHITE</label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-heaters" step="1" min="0">
+              <span class="unit-label">ตัว</span>
+            </div>
+          </div>
+          <div class="field-row">
+            <label>จำนวนชุดเมนแก๊ส</label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-num-main-gas" step="1" min="1" value="1">
+              <span class="unit-label">ชุด</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ระบบพัดลมหลัก Main Exhaust Fan -->
+      <div class="param-card param-card-wide" data-system="fan">
+        <div class="card-header">💨 ระบบพัดลมหลัก (Main Exhaust Fan)</div>
+        <div class="card-body">
+
+          <div class="choice-row">
+            <label>ขนาดพัดลม <span id="fan-size-pdf" class="pdf-tag hidden">📌 PDF</span></label>
+            <div class="choice-group" id="cg-fan-size">
+              <button type="button" class="choice-btn active" data-group="fan_size" data-val="50">50"</button>
+              <button type="button" class="choice-btn" data-group="fan_size" data-val="54">54"</button>
+              <button type="button" class="choice-btn" data-group="fan_size" data-val="56">56"</button>
+              <button type="button" class="choice-btn" data-group="fan_size" data-val="57">57"</button>
+            </div>
+          </div>
+
+          <div class="choice-row">
+            <label>รุ่นพัดลม (กรองตามขนาด)</label>
+            <select id="p-fan-model" class="select-input" style="width:100%;padding:6px 10px;border-radius:6px;border:1px solid var(--gray-300)"></select>
+            <div id="fan-model-hint" style="font-size:11px;color:var(--gray-600);margin-top:4px;">—</div>
+          </div>
+
+          <div class="field-row">
+            <label>จำนวนพัดลม/หลัง <span id="fan-count-pdf" class="pdf-tag hidden">📌 PDF</span></label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-fans-main" step="1" min="0" value="0" placeholder="เช่น 20">
+              <span class="unit-label">ตัว</span>
+            </div>
+          </div>
+
+          <div class="hint-line" id="fan-cabinet-hint" style="font-size:11px;color:var(--gray-600);margin-top:4px;">—</div>
+        </div>
+      </div>
+
+      <!-- ระบบ Circulation Fan -->
+      <div class="param-card param-card-wide" data-system="circulation_fan">
+        <div class="card-header">🌀 ระบบพัดลมหมุนเวียน (Circulation Fan)</div>
+        <div class="card-body">
+
+          <div class="choice-row">
+            <label>รุ่นพัดลม <span style="color:#ef4444;font-size:11px;font-weight:600">* เลือกก่อน</span></label>
+            <div class="choice-group" id="cg-circ-fan-model">
+              <button type="button" class="choice-btn" data-group="circ_fan_model" data-val="18inch">18" AC</button>
+              <button type="button" class="choice-btn" data-group="circ_fan_model" data-val="24inch">24" AC</button>
+            </div>
+            <div id="circ-fan-hint" style="font-size:11px;color:var(--gray-500);margin-top:4px;">กรุณาเลือกรุ่นพัดลมก่อน</div>
+          </div>
+
+          <div class="field-row">
+            <label>จำนวนพัดลม</label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-circ-fans" step="1" min="0" value="0" placeholder="เช่น 8">
+              <span class="unit-label">ตัว</span>
+            </div>
+          </div>
+
+          <!-- Computed formula results -->
+          <div class="field-section" style="margin-top:8px">📊 ผลคำนวณสูตร <span style="font-size:11px;font-weight:400;color:var(--gray-600)">(อ้างอิงจาก Excel)</span></div>
+          <div class="computed-row">
+            <span>ตะขอตัว S</span>
+            <span id="c-circ-hooks" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>โซ่ตะกั่ว #9</span>
+            <span id="c-circ-chain" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>เหล็กฉาก 6 ม.</span>
+            <span id="c-circ-angle" class="computed-val">—</span>
+          </div>
+          <div class="computed-row">
+            <span>สกรู #14×1"</span>
+            <span id="c-circ-screws" class="computed-val">—</span>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ระบบ Evaporation Cooling Pad -->
+      <div class="param-card param-card-wide evap-card" data-system="evaporation">
+        <div class="card-header">❄️ ระบบ Evaporation Cooling Pad</div>
+        <div class="card-body">
+
+          <!-- ─ Brand (span full width) ─ -->
+          <div class="choice-row evap-span2">
+            <label>แบรนด์ <span style="color:var(--red);font-size:11px;font-weight:600">* เลือกก่อน</span></label>
+            <div class="choice-group" id="cg-evap-brand">
+              <button type="button" class="choice-btn" data-group="evap_brand" data-val="wusen">Wusen</button>
+              <button type="button" class="choice-btn" data-group="evap_brand" data-val="ksp" disabled title="รอข้อมูล BOQ">KSP (เร็วๆ นี้)</button>
+            </div>
+            <div id="evap-brand-hint" class="hint-line">กรุณาเลือกแบรนด์ก่อน</div>
+          </div>
+
+          <!-- ─ PAD attributes ─ -->
+          <div class="field-section evap-span2">🧩 คุณสมบัติ PAD</div>
+
+          <div class="choice-row">
+            <label>ความยาวแผ่น PAD</label>
+            <div class="choice-group" id="cg-evap-pad-length">
+              <button type="button" class="choice-btn active" data-group="evap_pad_length" data-val="1830">1830 mm</button>
+              <button type="button" class="choice-btn" data-group="evap_pad_length" data-val="2030">2030 mm</button>
+            </div>
+          </div>
+
+          <div class="choice-row">
+            <label>มุม PAD (Angle) <span id="evap-angle-pdf" class="pdf-tag hidden">📌 PDF</span></label>
+            <div class="choice-group" id="cg-evap-angle">
+              <button type="button" class="choice-btn active" data-group="evap_angle" data-val="45/45">45/45</button>
+              <button type="button" class="choice-btn" data-group="evap_angle" data-val="45/15">45/15</button>
+            </div>
+          </div>
+
+          <div class="choice-row evap-span2">
+            <label>สี PAD</label>
+            <div class="choice-group" id="cg-evap-color">
+              <button type="button" class="choice-btn active" data-group="evap_pad_color" data-val="BROWN">🟫 Brown (น้ำตาล)</button>
+              <button type="button" class="choice-btn" data-group="evap_pad_color" data-val="BLACK">⬛ Black (ดำ)</button>
+            </div>
+          </div>
+
+          <!-- ─ PAD SIDE (ด้านข้าง) ─ -->
+          <div class="field-section evap-span2" style="margin-top:10px">📐 PAD SIDE (ด้านข้าง)</div>
+
+          <div class="choice-row">
+            <label>มี PAD ด้านข้างไหม? <span id="evap-sides-pdf" class="pdf-tag hidden">📌 PDF</span></label>
+            <div class="choice-group" id="cg-evap-sides">
+              <button type="button" class="choice-btn active" data-group="evap_sides" data-val="2">✅ มี (2 ฝั่ง)</button>
+              <button type="button" class="choice-btn" data-group="evap_sides" data-val="0">❌ ไม่มี</button>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label>ความยาว/ฝั่ง <span id="evap-length-pdf" class="pdf-tag hidden">📌 PDF</span></label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-evap-length" step="0.1" min="0" value="0" placeholder="เช่น 24">
+              <span class="unit-label">ม.</span>
+            </div>
+          </div>
+
+          <!-- ─ PAD FRONT (ด้านหน้า) — ใหม่ ─ -->
+          <div class="field-section evap-span2" style="margin-top:10px">📐 PAD FRONT (ด้านหน้า) <span style="font-size:11px;font-weight:400;color:var(--text-3)">(ไม่มีก็ใส่ 0)</span></div>
+
+          <div class="choice-row">
+            <label>จำนวน FRONT</label>
+            <div class="choice-group choice-group-wrap" id="cg-evap-sides-front">
+              <button type="button" class="choice-btn active" data-group="evap_sides_front" data-val="0">0</button>
+              <button type="button" class="choice-btn" data-group="evap_sides_front" data-val="1">1</button>
+              <button type="button" class="choice-btn" data-group="evap_sides_front" data-val="2">2</button>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label>ความยาว/ฝั่ง</label>
+            <div class="input-unit-wrap">
+              <input type="number" id="p-evap-length-front" step="0.1" min="0" value="0" placeholder="เช่น 14">
+              <span class="unit-label">ม.</span>
+            </div>
+          </div>
+
+          <!-- ─ Computed results (span full width) ─ -->
+          <div class="field-section evap-span2" style="margin-top:12px">📊 ผลคำนวณสูตร <span style="font-size:11px;font-weight:400;color:var(--text-3)">(อ้างอิง Evap data.xlsx)</span></div>
+          <div class="computed-row evap-span2">
+            <span>Wusen Cooling — SIDE</span>
+            <span id="c-evap-wusen" class="computed-val">—</span>
+          </div>
+          <div class="computed-row evap-span2">
+            <span>Wusen Cooling — FRONT</span>
+            <span id="c-evap-wusen-front" class="computed-val">—</span>
+          </div>
+          <div class="computed-row evap-span2">
+            <span>KSP PAD (แผ่น)</span>
+            <span id="c-evap-pad" class="computed-val">—</span>
+          </div>
+          <div class="computed-row evap-span2">
+            <span>Water Pump (เลือกอัตโนมัติ)</span>
+            <span id="c-evap-pump" class="computed-val">—</span>
+          </div>
+          <div class="computed-row evap-span2">
+            <span>พื้นที่รวม</span>
+            <span id="c-evap-area" class="computed-val">—</span>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- ไซโล + อื่นๆ -->
+      <div class="param-card" data-system="silo">
+        <div class="card-header">🌾 Silo Feeding & อื่นๆ</div>
+        <div class="card-body">
+          <div class="field-row">
+            <label>ขนาดไซโล (ตัน)</label>
+            <input type="number" id="p-silo" step="0.1" min="0">
+          </div>
+          <div class="field-row">
+            <label>จำนวนพัดลม (สำรอง)</label>
+            <input type="number" id="p-fans" step="1" min="0">
+          </div>
+          <div class="field-row">
+            <label>จำนวนโรงเรือน</label>
+            <input type="number" id="p-barns" step="1" min="1" value="1">
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /params-grid -->
+
+    <!-- Hidden legacy summary (KPI cards replace this) -->
+    <div class="summary-bar hidden">
+      <div class="summary-item"><div class="summary-label">พื้นที่</div><div class="summary-val" id="s-area">—</div></div>
+      <div class="summary-item"><div class="summary-label">จานรวม</div><div class="summary-val" id="s-pans">—</div></div>
+      <div class="summary-item"><div class="summary-label">Nipple รวม</div><div class="summary-val" id="s-nipples">—</div></div>
+      <div class="summary-item"><div class="summary-label">พัดลม</div><div class="summary-val" id="s-fans">—</div></div>
+      <div class="summary-item"><div class="summary-label">Heater</div><div class="summary-val" id="s-heaters">—</div></div>
+      <div class="summary-item"><div class="summary-label">ไซโล</div><div class="summary-val" id="s-silo">—</div></div>
+    </div>
+
+  </section>
+
+  <!-- ─── SECTION C: BOQ Data Table ─── -->
+  <section id="section-preview" class="content-section hidden">
+    <div class="section-head">
+      <div>
+        <div class="section-title">Final BOQ</div>
+        <div class="section-subtitle">รายการอุปกรณ์ที่คำนวณได้ — กรองตามหมวดหมู่</div>
+      </div>
+      <div class="section-actions">
+        <span id="preview-spinner" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+          <div class="spinner spinner-sm"></div>
+          <span style="font-size:12px;color:var(--text-3)">กำลังคำนวณ…</span>
+        </span>
+      </div>
+    </div>
+    <div class="content-card">
+      <div class="boq-tabs" id="preview-tabs"></div>
+      <div id="preview-content" class="preview-content-area">
+        <div class="preview-empty">อัพโหลด PDF เพื่อดูรายการ BOQ</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── EXPORT: Download ─── -->
+  <section id="section-download" class="content-section hidden">
+    <div class="section-head">
+      <div>
+        <div class="section-title">Export BOQ</div>
+        <div class="section-subtitle">เลือกระบบที่ต้องการรวมในไฟล์ Excel</div>
+      </div>
+    </div>
+
+    <div class="download-area">
+      <div class="download-desc">
+        เลือกระบบที่ต้องการใน BOQ:
+      </div>
+      <div class="system-checks">
+        <label class="sys-check always-on">
+          <input type="checkbox" checked disabled> <span>📋 สรุป</span>
+          <span class="sys-badge always">เสมอ</span>
+        </label>
+        <label class="sys-check" id="chk-food-equipment">
+          <input type="checkbox" value="food_equipment" checked>
+          <span>🍽️ อาหาร - อุปกรณ์</span>
+          <span class="sys-badge" id="badge-food"></span>
+        </label>
+        <label class="sys-check" id="chk-water">
+          <input type="checkbox" value="water" checked>
+          <span>💧 น้ำ - Nipple</span>
+          <span class="sys-badge" id="badge-water"></span>
+        </label>
+        <label class="sys-check" id="chk-silo">
+          <input type="checkbox" value="silo" checked>
+          <span>🌾 สกรู + ไซโล</span>
+          <span class="sys-badge" id="badge-silo"></span>
+        </label>
+        <label class="sys-check" id="chk-heater">
+          <input type="checkbox" value="heater" checked>
+          <span>🔥 Heater - อุปกรณ์</span>
+          <span class="sys-badge" id="badge-heater"></span>
+        </label>
+        <label class="sys-check" id="chk-circ-fan">
+          <input type="checkbox" value="circulation_fan">
+          <span>🌀 Circulation Fan</span>
+          <span class="sys-badge" id="badge-circ-fan"></span>
+        </label>
+        <label class="sys-check" id="chk-fan">
+          <input type="checkbox" value="fan" checked>
+          <span>💨 พัดลม Main Exhaust Fan</span>
+          <span class="sys-badge" id="badge-fan"></span>
+        </label>
+        <label class="sys-check" id="chk-evap">
+          <input type="checkbox" value="evaporation">
+          <span>❄️ Evaporation Cooling Pad</span>
+          <span class="sys-badge" id="badge-evap"></span>
+        </label>
+      </div>
+      <button id="btn-download" class="btn btn-download">
+        <span class="btn-icon">⬇</span>
+        ดาวน์โหลด BOQ (.xlsx)
+      </button>
+      <div id="download-loading" class="hidden" style="display:flex;align-items:center;gap:8px;">
+        <div class="spinner spinner-sm"></div>
+        <span>กำลังสร้างไฟล์...</span>
+      </div>
+      <button id="btn-reset" class="btn btn-ghost">อัพโหลดไฟล์ใหม่</button>
+    </div>
+  </section>
+
+  <!-- ─── DATABASE: Formula Reference (per system) ─── -->
+  <section id="section-database" class="content-section hidden">
+    <div class="section-head">
+      <div>
+        <div class="section-title" id="db-title">สูตรการคำนวณ</div>
+        <div class="section-subtitle">เอกสารอ้างอิงสูตร — ตัวแปรและการแม็ปกับโค้ด</div>
+      </div>
+    </div>
+    <div class="content-card">
+      <div id="db-content" class="formula-content">
+        <div class="preview-empty">เลือกระบบจากเมนูด้านซ้าย</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ─── HISTORY: Saved Farms ─── -->
+  <section id="section-history" class="content-section hidden">
+    <div class="section-head">
+      <div>
+        <div class="section-title">Saved Farms</div>
+        <div class="section-subtitle">ฟาร์มที่เคยคำนวณ — บันทึกในเครื่องนี้ (localStorage)</div>
+      </div>
+      <div class="section-actions">
+        <button type="button" id="btn-save-farm" class="btn btn-outline">💾 บันทึกฟาร์มปัจจุบัน</button>
+      </div>
+    </div>
+    <div class="content-card">
+      <div id="history-list" class="history-list">
+        <div class="preview-empty">ยังไม่มีฟาร์มที่บันทึก</div>
+      </div>
+    </div>
+  </section>
+
+  </main>
+</div><!-- /app-shell -->
+
+<!-- Hidden legacy floating sidebar (KPI cards replace it) -->
+<aside id="total-sidebar" class="total-sidebar hidden">
+  <h4>รวมรายการทั้งสิ้น</h4>
+  <div class="total-val" id="total-items">—</div>
+  <div class="total-sub" id="total-systems">— ระบบ</div>
+  <div class="total-breakdown" id="total-breakdown"></div>
+</aside>
+
+<script src="/static/js/formulas.js?v=dash3"></script>
+<script src="/static/js/validation.js?v=val6"></script>
+<script src="/static/js/app.js?v=val6"></script>
+</body>
+</html>

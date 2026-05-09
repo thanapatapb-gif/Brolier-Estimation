@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+venv/
+.env
+
+# Flask uploads (temp files)
+uploads/
+*.tmp
+
+# Excel temp files
+~$*.xlsx
+~$*.xls
+
+# Logs
+*.log
+estimator_log.txt
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.code-workspace
