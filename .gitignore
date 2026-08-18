@@ -14,6 +14,9 @@ venv/
 uploads/
 *.tmp
 
+# Project tracker database (ข้อมูลลูกค้าจริง — ห้าม commit)
+data/
+
 # Excel temp files
 ~$*.xlsx
 ~$*.xls

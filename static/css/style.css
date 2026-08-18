@@ -1064,7 +1064,13 @@ select.select-input:focus {
 .app-shell[data-view] #section-download,
 .app-shell[data-view] #section-database,
 .app-shell[data-view] #section-history,
+.app-shell[data-view] #section-projects,
+.app-shell[data-view] #section-project-detail,
 .app-shell[data-view] .kpi-row { display: none; }
+
+/* PROJECTS — dashboard รวม / รายโครงการ (ไม่โชว์ KPI แถวเดิม) */
+.app-shell[data-view="projects"]       #section-projects       { display: block; }
+.app-shell[data-view="project-detail"] #section-project-detail { display: block; }
 
 /* DASHBOARD — KPIs + status strip (re-uses upload section's status-strip) */
 .app-shell[data-view="dashboard"] .kpi-row { display: grid; }
@@ -1606,3 +1612,97 @@ select.select-input:focus {
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
 }
+
+/* ── Silent-default gate (Fix #1) ───────────────────────────── */
+/* ช่อง input ที่ใช้ค่า default (อ่านจากแบบไม่ได้) — เตือนเป็นสีเหลือง */
+.is-defaulted,
+input.is-defaulted,
+select.is-defaulted {
+  border-color: #E0A52E !important;
+  background: #FFF8E8 !important;
+  box-shadow: 0 0 0 3px rgba(224, 165, 46, 0.15) !important;
+}
+.is-defaulted:focus {
+  border-color: #C88E1F !important;
+  box-shadow: 0 0 0 3px rgba(224, 165, 46, 0.28) !important;
+}
+/* ปุ่มยืนยันค่า default — โทนเหลือง แยกจากปุ่มหลัก */
+#btn-confirm-defaults.boq-locked-action {
+  background: #E0A52E;
+  border-color: #E0A52E;
+  color: #3A2D08;
+}
+#btn-confirm-defaults.boq-locked-action:hover {
+  background: #C88E1F;
+  border-color: #C88E1F;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   ด่านตรวจ (Pre-export Review) — badge / banner / dialog  (soft)
+   ──────────────────────────────────────────────────────────────────── */
+.rv-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; margin-left: 4px; cursor: help;
+  width: 16px; height: 16px; border-radius: var(--r-pill); vertical-align: middle;
+}
+.rv-badge.warn { background: var(--amber-soft); color: var(--amber-ink); }
+.rv-badge.info { background: var(--primary-soft); color: var(--primary-h); }
+.boq-table tr.rv-row-warn { background: color-mix(in srgb, var(--amber-soft) 45%, transparent); }
+.boq-table tr.rv-row-info { background: color-mix(in srgb, var(--primary-soft) 35%, transparent); }
+
+.rv-banner {
+  background: var(--amber-soft); color: var(--amber-ink);
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+  border-radius: var(--r-sm); padding: 9px 13px; margin-bottom: 12px;
+  font-size: 13px; font-weight: 600;
+}
+.rv-banner-sub { font-weight: 400; opacity: .8; font-size: 12px; }
+
+/* ── dialog ก่อน export ── */
+.rv-dialog-backdrop {
+  position: fixed; inset: 0; background: rgba(15,23,42,0.45);
+  display: flex; align-items: center; justify-content: center; z-index: 1100; padding: 20px;
+}
+.rv-dialog {
+  background: var(--surface); border-radius: var(--r-lg);
+  width: min(560px, 100%); max-height: 88vh; overflow: auto;
+  box-shadow: var(--shadow-xl); padding: 22px 24px;
+}
+.rv-dialog h3 { font-size: 17px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+.rv-dialog-sub { font-size: 13px; color: var(--text-2); margin-bottom: 12px; }
+.rv-dialog-list { list-style: none; margin: 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rv-dialog-list li {
+  font-size: 13px; padding: 8px 11px; border-radius: var(--r-sm);
+  border-left: 3px solid var(--line-2); background: var(--bg);
+}
+.rv-dialog-list li.rv-d-warn { border-left-color: var(--amber); background: var(--amber-soft); color: var(--amber-ink); }
+.rv-dialog-list li.rv-d-info { border-left-color: var(--primary); background: var(--primary-soft); color: var(--primary-h); }
+.rv-dialog-list li.rv-d-more { border-left-color: transparent; background: transparent; color: var(--text-3); font-style: italic; }
+.rv-dialog-list li b { font-family: 'JetBrains Mono','Consolas',monospace; font-size: 12px; }
+.rv-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* ── ตัวเลือกที่ "ต้องเลือกก่อน Export" (ไม่มี default) ── */
+.req-star { color: var(--red); font-weight: 700; }
+.choice-group.needs-choice {
+  outline: 2px dashed var(--amber);
+  outline-offset: 3px;
+  border-radius: var(--r-sm);
+}
+
+/* ── ช่องกรอกทับจำนวน (ท่อเมน 1" — วัดจากแบบ) ── */
+.rv-qty-input {
+  width: 84px; padding: 3px 7px; text-align: right;
+  border: 1px solid var(--amber); border-radius: 6px;
+  background: var(--surface); color: var(--text);
+  font: inherit; font-size: 12.5px;
+}
+.rv-qty-input:focus {
+  outline: none; border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.rv-qty-input.is-overridden { background: var(--amber-soft); font-weight: 700; }
+.rv-qty-reset {
+  margin-left: 5px; border: none; background: transparent; cursor: pointer;
+  font-size: 12px; color: var(--text-3); padding: 2px 4px; border-radius: 4px;
+}
+.rv-qty-reset:hover { background: var(--bg-2); color: var(--red); }

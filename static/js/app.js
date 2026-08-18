@@ -12,6 +12,81 @@ let userEditedAfterUpload = false; // true หลัง user แก้ input ใ
 const userTouchedSystems = new Set();
 // ระบบที่ user คลิก checkbox เอง (tick/untick) — autoTick ไม่ override
 const userControlledChecks = new Set();
+// จำนวน "ท่อเมนน้ำ 1" + อุปกรณ์" ที่วัดจากแบบแล้วกรอกทับค่าสูตร  {รหัส: จำนวน}
+// (รายการไฮไลต์ส้มใน Drinking REV.0 — คำนวณตามระยะไม่ได้ ต้องวัดจากแบบ)
+let waterOverrides = {};
+
+// ─── Silent-default gate (Fix #1) ─────────────────────────────────
+// ฟิลด์ที่ backend ใช้ค่า default (regex อ่านจากแบบไม่เจอ) — ล็อก BOQ
+// จนกว่า user จะแก้/ยืนยันรายตัว เพื่อกันใบเสนอราคาที่ตัวเลขเป็นค่าปลอม
+let currentDefaulted    = null;        // {field: bool} จาก /upload
+const confirmedDefaults = new Set();   // ฟิลด์ที่ user ยืนยันแล้ว (แก้เอง/กดยืนยัน)
+
+// ฟิลด์ default → ระบบที่เกี่ยวข้อง (scope: ล็อกเฉพาะระบบที่อยู่ใน BOQ)
+const DEFAULT_FIELD_SYSTEM = {
+  width: 'dimensions', length: 'dimensions', height: 'dimensions',
+  pan_rows: 'food_equipment', pans_per_row: 'food_equipment',
+  nipple_lines: 'water', nipples_per_line: 'water',
+  num_fans: 'fan', num_heaters: 'heater', silo_ton: 'silo',
+  num_circ_fans: 'circulation_fan',
+  evap_length_per_side: 'evaporation', evap_sides: 'evaporation', evap_angle: 'evaporation',
+};
+
+// ระบบนี้ "ใช้งานจริง" หรือไม่ — circ/evap เป็น opt-in (ค่า default = ปิด)
+// จึงไม่ควรล็อกถ้ายังไม่ได้เปิดใช้จริง (กัน false-lock บนแบบที่ปกติ)
+function systemActive(sys, p) {
+  p = p || {};
+  if (sys === 'circulation_fan') return Number(p.num_circ_fans) > 0 && !!p.circ_fan_model;
+  if (sys === 'evaporation') return !!p.evap_brand
+        && (Number(p.evap_length_per_side) > 0 || Number(p.evap_length_front) > 0);
+  return true;  // dimensions + ระบบหลักอื่น ๆ ถือว่า active เมื่อถูกเลือก
+}
+
+// ฟิลด์ที่ยัง "เป็น default + ยังไม่ยืนยัน" และอยู่ในระบบที่จะออก BOQ จริง
+function pendingDefaultFields(includeSystems) {
+  if (!currentDefaulted) return [];
+  const inc = new Set(includeSystems || []);
+  const p = getLiveParams();
+  const out = [];
+  for (const [field, isDef] of Object.entries(currentDefaulted)) {
+    if (!isDef || confirmedDefaults.has(field)) continue;
+    const sys = DEFAULT_FIELD_SYSTEM[field] || 'dimensions';
+    if (sys === 'dimensions') { out.push(field); continue; }
+    if (inc.has(sys) && systemActive(sys, p)) out.push(field);
+  }
+  return out;
+}
+
+// ทำ/ล้างเครื่องหมายช่อง input ที่เป็นค่า default (ยังไม่ยืนยัน)
+function markDefaultInputs() {
+  Object.entries(inputs).forEach(([key, el]) => {
+    if (!el) return;
+    const isDef = !!(currentDefaulted && currentDefaulted[key] && !confirmedDefaults.has(key));
+    el.classList.toggle('is-defaulted', isDef);
+    if (isDef) el.title = '⚠ ค่าเริ่มต้น — ระบบอ่านจากแบบไม่ได้ กรุณาตรวจสอบ/แก้ไขแล้วยืนยัน';
+    else if (typeof el.title === 'string' && el.title.startsWith('⚠ ค่าเริ่มต้น')) el.title = '';
+  });
+}
+
+// ยืนยันฟิลด์เดียว (เรียกเมื่อ user แก้ค่าฟิลด์นั้นเอง)
+function confirmDefault(field) {
+  if (currentDefaulted && currentDefaulted[field] && !confirmedDefaults.has(field)) {
+    confirmedDefaults.add(field);
+    markDefaultInputs();
+    schedulePreview(150);
+  }
+}
+
+// ยืนยันค่าเริ่มต้นทั้งหมด (ปุ่มในข้อความ "BOQ ถูกล็อก")
+function confirmAllDefaults() {
+  if (currentDefaulted) {
+    Object.keys(currentDefaulted).forEach(f => {
+      if (currentDefaulted[f]) confirmedDefaults.add(f);
+    });
+  }
+  markDefaultInputs();
+  fetchPreview();
+}
 
 // ─── Map: input id / choice group → ระบบที่เกี่ยวข้อง ────────────────
 // ใช้เพื่อ track ว่า user ลงมือกรอก field ของระบบไหน
@@ -137,7 +212,7 @@ const NIPPLE_HOLE_CODES = {
   12: '2100101007',
   14: '2100101007',
   16: '2100101014',
-  18: '2100101121',   // Lubing
+  18: '2100101054',   // ตาม Drinking REV.0
   20: '2100101101',
 };
 
@@ -146,7 +221,8 @@ let choiceValues = {
   holes_per_tube:  5,
   auger_feet:      385,
   hanger_type:     'plate',
-  nipple_holes:    18,
+  nipple_holes:    '',   // ยังไม่เลือก — ต้องเลือกก่อน BOQ จะสร้าง (เปลี่ยนทุกโครงการ)
+  // (ดู waterOverrides ด้านล่าง — เก็บจำนวนท่อเมน 1" ที่วัดจากแบบ)
   circ_fan_model:  '',   // ยังไม่เลือก — ต้องเลือกก่อน BOQ จะสร้าง
   evap_brand:      '',   // '' | 'wusen' | 'ksp' — ต้องเลือกก่อน BOQ จะสร้าง
   evap_angle:      '45/45',
@@ -233,6 +309,7 @@ document.querySelectorAll('.choice-btn').forEach(btn => {
     const raw   = btn.dataset.val;
     const val   = STRING_CHOICE_GROUPS.has(group) ? raw : Number(raw);
     choiceValues[group] = val;
+    confirmDefault(group);   // เลือก choice เอง = ยืนยันค่า default (เช่น evap_sides/evap_angle)
     // mark active in group
     document.querySelectorAll(`.choice-btn[data-group="${group}"]`)
       .forEach(b => b.classList.toggle('active', b === btn));
@@ -324,12 +401,15 @@ async function handleFile(file) {
     currentFilename       = data.filename;
     currentParams         = data.params;
     currentDetection      = data.detected || null;
+    currentDefaulted      = data.defaulted || null;  // ฟิลด์ที่อ่านไม่ได้ → ใช้ default
+    confirmedDefaults.clear();        // upload ใหม่ → ยังไม่ยืนยันค่า default ใด
     userEditedAfterUpload = false;  // upload ใหม่ → ล็อก BOQ ถ้า validation ไม่ผ่าน
     userTouchedSystems.clear();      // upload ใหม่ → user ยังไม่ได้แตะระบบใด
     userControlledChecks.clear();    // reset checkbox-control state
 
     fillParams(data.params);
     updateComputed();
+    markDefaultInputs();             // ไฮไลต์ช่องที่เป็นค่า default
 
     if (data.detected) applyDetection(data.detected);
 
@@ -358,12 +438,20 @@ async function handleFile(file) {
     sectionParams.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   } catch (err) {
-    showError('ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้: ' + err.message);
+    // "Failed to fetch" = ต่อเซิร์ฟเวอร์ไม่ได้ = เซิร์ฟเวอร์ไม่ได้รันอยู่
+    const offline = /failed to fetch|networkerror|load failed/i.test(err.message);
+    showError(offline
+      ? '⚠ เซิร์ฟเวอร์ไม่ตอบสนอง — ตรวจว่าหน้าต่างดำ (run.bat) ยังเปิดอยู่หรือไม่ '
+        + 'ถ้าปิดไปแล้วให้เปิด run.bat ใหม่ แล้วกด Refresh หน้านี้'
+      : 'ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้: ' + err.message);
     setLoading(false);
   }
 }
 
 function fillParams(p) {
+  // คืนค่ากรอกทับท่อเมน 1" (ถ้ามีใน snapshot) — ไม่มี = ล้างกลับไปใช้สูตร
+  waterOverrides = (p && typeof p.water_overrides === 'object' && p.water_overrides)
+    ? { ...p.water_overrides } : {};
   Object.entries(inputs).forEach(([key, el]) => {
     if (!el) return;
     if (p[key] === undefined) return;
@@ -420,6 +508,8 @@ btnDemo.addEventListener('click', () => {
   hideError();
   currentFilename       = 'ตัวอย่าง_โรงเรือน18x131';
   currentParams         = SAMPLE_PARAMS;
+  currentDefaulted      = null;  // sample = ค่าครบจริง ไม่มี default
+  confirmedDefaults.clear();
   userEditedAfterUpload = true;  // sample = ครบทุก field, ปลดล็อก BOQ ทันที
   // sample = ถือว่า user ตั้งใจเปิดทุกระบบ (ค่าครบจริง)
   userTouchedSystems.clear();
@@ -434,6 +524,7 @@ btnDemo.addEventListener('click', () => {
 
   fillParams(SAMPLE_PARAMS);
   updateComputed();
+  markDefaultInputs();   // sample ไม่มี default → ล้างไฮไลต์
 
   applyDetection(currentDetection);
 
@@ -574,7 +665,7 @@ function updateComputed() {
   const sp      = parseFloat(inputs.hanger_spacing?.value) || 3.0;
   const hpt     = choiceValues.holes_per_tube || 5;
   const sp_w    = parseFloat(inputs.nipple_hanger_spacing?.value) || 4.0;
-  const nholes  = choiceValues.nipple_holes || 12;
+  const nholes  = Number(choiceValues.nipple_holes) || 0;   // 0 = ยังไม่เลือก
 
   const area    = (w * l).toFixed(2);
   const volume  = (w * l * h).toFixed(2);
@@ -611,21 +702,29 @@ function updateComputed() {
   setText('c-springs',       spr > 0 ? `${spr} ตัว`      : '—');
 
   // ── ผลคำนวณสูตรระบบน้ำ ──
-  // T_nipple = ceil(nipples_per_line / nipple_holes)
+  // ท่อ/ไลน์ = ROUNDUP(ความยาว ÷ 4.064)  — คำนวณจากความยาวล้วน ไม่ขึ้นกับจำนวนรู
   // hg_water = (floor(L / sp_w) + 3) × nipple_lines × num_barns
-  const Tn  = (np > 0 && nholes > 0) ? Math.ceil(np / nholes) : 0;
+  const Tn  = waterL > 0 ? Math.ceil(waterL / 4.064) : 0;
   const hgw = (waterL > 0 && sp_w > 0)
               ? (Math.floor(waterL / sp_w) + 3) * nl * barns : 0;
   setText('c-nipple-tubes',   Tn  > 0 ? `${Tn} เส้น/ไลน์` : '—');
   setText('c-nipple-hangers', hgw > 0 ? `${hgw.toLocaleString()} จุด` : '—');
 
-  // อัพเดท hint รหัสสินค้าท่อ Nipple
+  // อัพเดท hint รหัสสินค้าท่อ Nipple (ยังไม่เลือก → เตือนสีส้ม)
   const hint = document.getElementById('nipple-code-hint');
   if (hint) {
-    const code = NIPPLE_HOLE_CODES[nholes] || 'Zdummy';
-    hint.textContent = `รหัส: ${code}`;
-    hint.style.color = code === 'Zdummy' ? 'var(--orange, #f59e0b)' : 'var(--gray-600)';
+    if (!nholes) {
+      hint.textContent = '⚠ ยังไม่ได้เลือกจำนวนรู — ต้องเลือกก่อน Export';
+      hint.style.color = 'var(--amber, #f59e0b)';
+    } else {
+      const code = NIPPLE_HOLE_CODES[nholes] || 'Zdummy';
+      hint.textContent = `รหัส: ${code}  (${nholes} รู/ท่อ)`;
+      hint.style.color = code === 'Zdummy' ? 'var(--amber, #f59e0b)' : 'var(--gray-600)';
+    }
   }
+  // ไฮไลต์กลุ่มปุ่มถ้ายังไม่เลือก
+  const cgNip = document.getElementById('cg-nipple-holes');
+  if (cgNip) cgNip.classList.toggle('needs-choice', !nholes);
 
   // ── ผลคำนวณสูตร Circulation Fan ──
   // สูตรจาก Blueprint/Circulation fan.xlsx (C1 = จำนวนพัดลม)
@@ -833,18 +932,20 @@ async function fetchPreview() {
     return;
   }
 
-  // ── BOQ Lock: ถ้า validation มี error และ user ยังไม่ได้แก้ input เอง
-  // → ไม่แสดง BOQ (กันการคำนวณจาก input ที่ไม่ครบ/ไม่ถูกต้อง)
+  // ── BOQ Lock ──
+  // (1) ฟิลด์ default ที่ยังไม่ยืนยัน (Fix #1) — ล็อกเสมอจนกว่าจะยืนยันรายตัว
+  // (2) validation error และ user ยังไม่ได้แก้ input เอง
+  const pendingDefaults = pendingDefaultFields(params.include_systems);
+  let valErrors = [];
   if (typeof window.runValidation === 'function' && !userEditedAfterUpload) {
-    const issues = window.runValidation(getLiveParams());
-    const errors = issues.filter(i => i.severity === 'error');
-    if (errors.length) {
-      previewData = {};
-      activeTabKey = '';
-      updateTotalSidebar([]);
-      previewContent.innerHTML = renderBoqLockedMessage(errors);
-      return;
-    }
+    valErrors = window.runValidation(getLiveParams()).filter(i => i.severity === 'error');
+  }
+  if (pendingDefaults.length || valErrors.length) {
+    previewData = {};
+    activeTabKey = '';
+    updateTotalSidebar([]);
+    previewContent.innerHTML = renderBoqLockedMessage(valErrors, pendingDefaults);
+    return;
   }
 
   previewSpinner.classList.remove('hidden');
@@ -862,24 +963,43 @@ async function fetchPreview() {
   previewSpinner.classList.add('hidden');
 }
 
-function renderBoqLockedMessage(errors) {
+function renderBoqLockedMessage(errors = [], pendingDefaults = []) {
+  const labels = window.PDF_FIELD_LABELS || {};
+  const defList = pendingDefaults.slice(0, 14).map(f => {
+    const m = labels[f] || {};
+    const unit = m.unit ? ` <span style="opacity:.55">(${escapeHtml(m.unit)})</span>` : '';
+    return `<li>${m.icon || '•'} ${escapeHtml(m.label || f)}${unit}</li>`;
+  }).join('');
   const errList = errors.slice(0, 5).map(e =>
     `<li>${escapeHtml(e.message || '')}</li>`).join('');
+
+  const defSection = pendingDefaults.length ? `
+    <div class="boq-locked-sub">
+      มี <b>${pendingDefaults.length}</b> ค่าที่ระบบ <b>อ่านจากแบบ PDF ไม่ได้</b>
+      จึงใช้ <b>ค่าเริ่มต้น</b> (ตัวเลขอาจไม่ตรงกับแบบจริง)
+      — กรุณาตรวจสอบ/แก้ไขช่องสีเหลือง แล้วยืนยันก่อนออกใบ
+    </div>
+    <ul class="boq-locked-list">${defList}</ul>
+    <button type="button" class="boq-locked-action" id="btn-confirm-defaults">
+      ✓ ยืนยันว่าค่าเริ่มต้นทั้งหมดถูกต้อง
+    </button>` : '';
+
+  const errSection = errors.length ? `
+    <div class="boq-locked-sub">ข้อมูลที่กรอกยังไม่ครบ/ไม่ถูกต้อง:</div>
+    <ul class="boq-locked-list">${errList}</ul>
+    <button type="button" class="boq-locked-action" id="boq-unlock-open">
+      🔍 เปิดดูรายการที่ต้องแก้
+    </button>` : '';
+
   return `
     <div class="boq-locked">
       <div class="boq-locked-icon">🔒</div>
       <div class="boq-locked-title">BOQ ถูกล็อกชั่วคราว</div>
-      <div class="boq-locked-sub">
-        ข้อมูลที่อ่านจาก PDF ไม่ครบหรือไม่ถูกต้องสำหรับการคำนวณ
-        — กรุณาตรวจสอบและแก้ไขตัวเลขในระบบที่เกี่ยวข้องด้วยตัวเอง
-      </div>
-      <ul class="boq-locked-list">${errList}</ul>
+      ${defSection}
+      ${errSection}
       <div class="boq-locked-cta">
-        💡 หลังจากแก้ไข input ใด ๆ เอง — BOQ จะเปิดใช้งานทันที
+        💡 แก้ไขช่องสีเหลือง หรือกดยืนยัน — BOQ จะปลดล็อกทันที
       </div>
-      <button type="button" class="boq-locked-action" id="boq-unlock-open">
-        🔍 เปิดดูรายการที่ต้องแก้
-      </button>
     </div>`;
 }
 
@@ -925,16 +1045,48 @@ function renderTable(key, items) {
     totalQtyMap[it.unit] += it.qty;
   });
 
-  const rows = items.map(it => `
-    <tr>
+  // ── ด่านตรวจ (soft): map flag ตาม seq ──
+  const reviewFlags = (previewData.review && previewData.review[key]) || [];
+  const flagBySeq = {};
+  reviewFlags.forEach(f => { (flagBySeq[f.seq] = flagBySeq[f.seq] || []).push(f); });
+
+  const rows = items.map(it => {
+    const fl = flagBySeq[it.seq] || [];
+    const hasWarn = fl.some(f => f.severity === 'warn');
+    const tip = fl.map(f => '• ' + f.reason).join('\n');
+    const badge = fl.length
+      ? `<span class="rv-badge ${hasWarn ? 'warn' : 'info'}" title="${escHtml(tip)}">⚠</span>` : '';
+    const rowCls = fl.length ? (hasWarn ? 'rv-row-warn' : 'rv-row-info') : '';
+
+    // ── ท่อเมน 1" (วัดจากแบบ) → ช่องกรอกทับจำนวนได้ ──
+    const editable = fl.some(f => f.kind === 'measure-from-blueprint');
+    let qtyCell;
+    if (editable) {
+      const isOv = Object.prototype.hasOwnProperty.call(waterOverrides, it.code);
+      qtyCell = `<input type="number" min="0" step="1" class="rv-qty-input${isOv ? ' is-overridden' : ''}"
+                    data-code="${escHtml(it.code)}" value="${it.qty}"
+                    title="ค่าจากสูตร — วัดจากแบบแล้วกรอกทับได้">`
+              + (isOv ? `<button type="button" class="rv-qty-reset" data-reset="${escHtml(it.code)}"
+                    title="กลับไปใช้ค่าสูตร">↺</button>` : '');
+    } else {
+      qtyCell = it.qty.toLocaleString();
+    }
+    return `
+    <tr class="${rowCls}">
       <td class="col-seq">${it.seq}</td>
-      <td class="col-code">${it.code}</td>
+      <td class="col-code">${it.code} ${badge}</td>
       <td class="col-desc">${escHtml(it.desc)}</td>
-      <td class="col-qty">${it.qty.toLocaleString()}</td>
+      <td class="col-qty">${qtyCell}</td>
       <td class="col-unit">${escHtml(it.unit)}</td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
+
+  const banner = reviewFlags.length
+    ? `<div class="rv-banner">⚠ พบ <b>${reviewFlags.length}</b> รายการควรตรวจในระบบนี้
+        <span class="rv-banner-sub">(เตือนเฉยๆ — ข้ามได้ · ชี้ที่ ⚠ เพื่อดูเหตุผล)</span></div>` : '';
 
   previewContent.innerHTML = `
+    ${banner}
     <table class="boq-table">
       <thead>
         <tr>
@@ -953,6 +1105,26 @@ function renderTable(key, items) {
         </tr>
       </tbody>
     </table>`;
+
+  // ── ผูก event ช่องกรอกทับจำนวน (ท่อเมน 1") ──
+  previewContent.querySelectorAll('.rv-qty-input').forEach(inp => {
+    inp.addEventListener('change', () => {
+      const code = inp.dataset.code;
+      const v = parseFloat(inp.value);
+      if (isNaN(v) || v < 0) { delete waterOverrides[code]; }
+      else { waterOverrides[code] = v; }
+      userEditedAfterUpload = true;
+      schedulePreview(250);
+    });
+    // กัน Enter ไป submit อะไร
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  });
+  previewContent.querySelectorAll('.rv-qty-reset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      delete waterOverrides[btn.dataset.reset];
+      schedulePreview(120);
+    });
+  });
 }
 
 function updateTotalSidebar(keys) {
@@ -1006,6 +1178,8 @@ const VIEW_TITLES = {
   'db-fan':              { title: 'Formula · Main Fan',     sub: 'สูตรคำนวณ — พัดลมหลัก + ตู้ปะทะลม' },
   'db-heater':           { title: 'Formula · Heater',       sub: 'สูตรคำนวณ — Heater + ชุดเมนแก๊ส' },
   'history':             { title: 'Saved Farms',            sub: 'ฟาร์มที่บันทึกในเครื่อง (localStorage)' },
+  'projects':            { title: 'ติดตามโครงการ',           sub: 'ภาพรวมความคืบหน้าโครงการก่อสร้างฟาร์มไก่' },
+  'project-detail':      { title: 'รายละเอียดโครงการ',        sub: 'งวดงาน · การติดตั้ง · ปัญหาหน้างาน' },
 };
 
 const FORMULAS = {
@@ -1022,14 +1196,18 @@ const FORMULAS = {
   ],
   silo: [
     { name: 'สกรูส่งอาหาร', eq: 'ceil((length × pan_rows) ÷ auger_feet × 3.281)',
-      vars: ['auger_feet = 385 หรือ 390 ฟุต/ม้วน'], src: 'farm_estimator.py — silo BOQ' },
+      vars: ['auger_feet = 385 ฟุต/ม้วน (คงที่)'], src: 'farm_estimator.py — silo BOQ' },
   ],
   water: [
     { name: 'รวม Nipple', eq: 'nipple_lines × nipples_per_line',
       vars: ['nipple_lines = จำนวนไลน์', 'nipples_per_line = Nipple/ไลน์'],
       src: 'farm_estimator.py — total_nipples' },
-    { name: 'ท่อ Nipple / ไลน์', eq: 'ceil(nipples_per_line ÷ nipple_holes)',
-      vars: ['nipple_holes = 8..20 รู (รหัส 2100101xxx)'], src: 'Data base.xlsx (Water)' },
+    { name: 'ท่อ Nipple / ไลน์', eq: 'ROUNDUP(ความยาวติดตั้งจริง ÷ 4.064)',
+      vars: ['ไม่ขึ้นกับจำนวนรู — รูมีผลแค่รหัสสินค้า/จำนวนถ้วยน้ำ'], src: 'Drinking REV.0 (Water)' },
+    { name: 'ท่อ Nipple รวม', eq: 'ท่อ/ไลน์ × (nipple_lines + 2) × num_barns',
+      vars: ['"+2" = ท่อสำรอง/เผื่อ'], src: 'Drinking REV.0 (Water)' },
+    { name: 'ถ้วยให้น้ำไก่เล็ก (ท่อเหลี่ยม)', eq: 'nipple_holes × ท่อ Nipple รวม',
+      vars: ['nipple_holes = 8..20 รู (รหัส 2100101xxx)'], src: 'Drinking REV.0 (Water)' },
     { name: 'จุดแขวนรวม', eq: 'nipple_lines × ceil(length ÷ nipple_hanger_spacing)',
       vars: [], src: 'BOQ — แผ่นแขวน Nipple' },
   ],
@@ -1196,7 +1374,7 @@ document.getElementById('btn-save-farm')?.addEventListener('click', () => {
   list.unshift({
     name,
     // merge: currentParams + ค่าปัจจุบันของ choice buttons (ไม่ได้ sync เข้า currentParams ตอนกด)
-    params:   { ...currentParams, ...choiceValues },
+    params:   { ...currentParams, ...choiceValues, water_overrides: { ...waterOverrides } },
     detected: currentDetection ? { ...currentDetection } : null,
     savedAt:  new Date().toLocaleString('th-TH'),
   });
@@ -1221,6 +1399,8 @@ document.getElementById('history-list')?.addEventListener('click', (e) => {
     currentParams         = { ...list[idx].params };
     currentFilename       = list[idx].name;
     currentDetection      = list[idx].detected || null;
+    currentDefaulted      = null;  // history = ค่ายืนยันแล้ว ไม่มี default
+    confirmedDefaults.clear();
     userEditedAfterUpload = true;  // farm จาก history = ค่ามาจาก user แล้ว → ปลดล็อก BOQ
     // history = ถือว่า user ตั้งใจเปิดทุกระบบที่มีค่า > 0 (ตรวจจาก params)
     userTouchedSystems.clear();
@@ -1235,6 +1415,7 @@ document.getElementById('history-list')?.addEventListener('click', (e) => {
     if ((hp.evap_sides|0) > 0 || (hp.evap_sides_front|0) > 0) userTouchedSystems.add('evaporation');
     // ใช้ fillParams เต็มรูป → input value + choice button + PDF tag ถูกคืนสภาพ
     fillParams(currentParams);
+    markDefaultInputs();   // history ไม่มี default → ล้างไฮไลต์
     if (typeof updateComputed === 'function') updateComputed();
     if (typeof schedulePreview === 'function') schedulePreview(50);
     if (typeof refreshPdfSummary === 'function') refreshPdfSummary();
@@ -1252,7 +1433,7 @@ function activateView(viewId) {
   // strip the legacy `.hidden` class from sections that the view-router
   // controls — `.hidden { display:none !important }` would otherwise
   // beat the router's `display:block` rules.
-  ['section-database', 'section-history'].forEach(id => {
+  ['section-database', 'section-history', 'section-projects', 'section-project-detail'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.remove('hidden');
   });
@@ -1274,6 +1455,8 @@ function activateView(viewId) {
     renderFormulaView(viewId.slice(3));
   } else if (viewId === 'history') {
     renderHistory();
+  } else if (viewId === 'projects') {
+    if (window.ProjectsUI) window.ProjectsUI.renderList();
   } else if (viewId.startsWith('sys-')) {
     // filter BOQ preview to that system tab if data exists
     const sysKey = viewId.slice(4);
@@ -1293,8 +1476,10 @@ function escHtml(s) {
 }
 
 // Auto-update preview when any input changes
-Object.values(inputs).forEach(el => {
-  el.addEventListener('input', () => schedulePreview(420));
+// + แก้ค่าฟิลด์ที่เป็น default เอง = ยืนยันค่านั้น (ปลดล็อกรายตัว)
+Object.entries(inputs).forEach(([key, el]) => {
+  if (!el) return;
+  el.addEventListener('input', () => { confirmDefault(key); schedulePreview(420); });
 });
 
 // Auto-update when system checkboxes change
@@ -1308,11 +1493,41 @@ document.querySelectorAll('.sys-check input[type=checkbox]').forEach(cb => {
 
 // ─── Download ─────────────────────────────────
 
-btnDownload.addEventListener('click', async () => {
+btnDownload.addEventListener('click', () => {
+  const params = collectParams();
+
+  // ── กันดาวน์โหลดถ้ายังมีค่า default ที่ยังไม่ยืนยัน (Fix #1) ──
+  const pend = pendingDefaultFields(params.include_systems);
+  if (pend.length) {
+    showError('ยังมีค่าที่เป็นค่าเริ่มต้น (อ่านจากแบบไม่ได้) — กรุณาตรวจสอบ/ยืนยันช่องสีเหลืองก่อนดาวน์โหลด');
+    return;
+  }
+
+  // ── บังคับ: ถ้าออก BOQ ระบบน้ำ ต้องเลือก "จำนวนรู/ท่อ" ก่อน (ไม่มี default) ──
+  if ((params.include_systems || []).includes('water') && !Number(params.nipple_holes)) {
+    showError('ยังไม่ได้เลือก "จำนวนรู/ท่อ" ในระบบน้ำ — ต้องเลือกก่อน Export '
+            + '(ค่านี้เปลี่ยนทุกโครงการ ต้องอ่านจากแบบ)');
+    activateView('sys-water');
+    const cg = document.getElementById('cg-nipple-holes');
+    if (cg) { cg.classList.add('needs-choice'); cg.scrollIntoView({behavior:'smooth', block:'center'}); }
+    return;
+  }
+
+  // ── ด่านตรวจ (soft): เด้ง dialog เฉพาะเมื่อมี "warn" (ปัญหาจริง) ──
+  // ส่วน "info" (ยืนยันรุ่น) โชว์เป็น badge ในตารางเฉยๆ ไม่ขวางตอน export
+  const review = (previewData && previewData.review) || {};
+  const allFlags = Object.values(review).flat();
+  const warnFlags = allFlags.filter(f => f.severity === 'warn');
+  if (warnFlags.length) {
+    showReviewDialog(allFlags, () => doDownload(params));
+    return;
+  }
+  doDownload(params);
+});
+
+async function doDownload(params) {
   btnDownload.classList.add('hidden');
   dlLoading.classList.remove('hidden');
-
-  const params = collectParams();
 
   try {
     const res = await fetch('/generate', {
@@ -1346,7 +1561,45 @@ btnDownload.addEventListener('click', async () => {
     btnDownload.classList.remove('hidden');
     dlLoading.classList.add('hidden');
   }
-});
+}
+
+// ── ด่านตรวจ (soft) — dialog ก่อน export ──
+function showReviewDialog(flags, onProceed) {
+  const warnN = flags.filter(f => f.severity === 'warn').length;
+  const seen = new Set();
+  const uniq = flags.filter(f => {
+    const k = f.code + '|' + f.reason;
+    if (seen.has(k)) return false; seen.add(k); return true;
+  });
+  const list = uniq.slice(0, 10).map(f =>
+    `<li class="rv-d-${f.severity}"><b>${escHtml(f.code)}</b> — ${escHtml(f.reason)}</li>`).join('');
+  const more = uniq.length > 10 ? `<li class="rv-d-more">…และอีก ${uniq.length - 10} รายการ</li>` : '';
+
+  const bd = document.createElement('div');
+  bd.className = 'rv-dialog-backdrop';
+  bd.innerHTML = `
+    <div class="rv-dialog" role="dialog" aria-modal="true">
+      <h3>⚠ ตรวจรายการก่อน Export</h3>
+      <p class="rv-dialog-sub">พบ <b>${uniq.length}</b> รายการควรตรวจ${warnN ? ` · <b>${warnN}</b> ควรระวัง` : ''}
+         <span style="opacity:.6">(เตือนเฉยๆ — ข้ามได้)</span></p>
+      <ul class="rv-dialog-list">${list}${more}</ul>
+      <div class="rv-dialog-actions">
+        <button type="button" class="btn btn-outline" id="rv-review">🔍 ดูก่อน</button>
+        <button type="button" class="btn btn-primary" id="rv-skip">⏭️ ข้ามไป Export</button>
+      </div>
+    </div>`;
+  document.body.appendChild(bd);
+  const close = () => bd.remove();
+  bd.addEventListener('click', e => { if (e.target === bd) close(); });
+  bd.querySelector('#rv-skip').addEventListener('click', () => { close(); onProceed(); });
+  bd.querySelector('#rv-review').addEventListener('click', () => {
+    close();
+    const firstSys = Object.keys((previewData && previewData.review) || {})[0];
+    if (firstSys) { activeTabKey = firstSys; }
+    activateView('boq');
+    if (typeof renderPreview === 'function' && previewData) renderPreview();
+  });
+}
 
 function collectParams() {
   const p = { filename: currentFilename };
@@ -1366,7 +1619,8 @@ function collectParams() {
   p.holes_per_tube  = choiceValues.holes_per_tube;
   p.auger_feet      = choiceValues.auger_feet;
   p.hanger_type     = choiceValues.hanger_type;
-  p.nipple_holes    = choiceValues.nipple_holes;
+  p.nipple_holes    = choiceValues.nipple_holes;   // '' = ยังไม่เลือก (บังคับเลือกก่อน Export)
+  p.water_overrides = waterOverrides;               // ท่อเมน 1" ที่วัดจากแบบ
   p.heater_model    = 'AW250';  // รุ่นเดียว fixed
   p.circ_fan_model  = choiceValues.circ_fan_model || '';  // '' = ยังไม่เลือก
   p.fan_size        = choiceValues.fan_size  || '50';
@@ -1391,6 +1645,9 @@ btnReset.addEventListener('click', () => {
   currentFilename       = '';
   currentParams         = null;
   currentDetection      = null;
+  currentDefaulted      = null;
+  confirmedDefaults.clear();
+  markDefaultInputs();
   userEditedAfterUpload = false;
   userTouchedSystems.clear();
   userControlledChecks.clear();
@@ -1634,6 +1891,8 @@ document.getElementById(VAL_BADGE_ID)?.addEventListener('click', openValDrawer);
 // ปุ่ม "🔍 เปิดดูรายการที่ต้องแก้" ในข้อความ BOQ Locked
 document.addEventListener('click', (e) => {
   if (e.target?.id === 'boq-unlock-open') openValDrawer();
+  // ปุ่ม "✓ ยืนยันว่าค่าเริ่มต้นทั้งหมดถูกต้อง" — ปลดล็อกค่า default ทั้งหมด
+  if (e.target?.id === 'btn-confirm-defaults') confirmAllDefaults();
 });
 document.getElementById('val-close')?.addEventListener('click', closeValDrawer);
 document.getElementById(VAL_BACKDROP_ID)?.addEventListener('click', closeValDrawer);
