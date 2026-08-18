@@ -11,10 +11,19 @@ from werkzeug.utils import secure_filename
 # Reuse existing estimator logic
 import farm_estimator as fe
 
+# ระบบติดตามโครงการ (Project Tracking)
+import db
+import projects
+
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50MB
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'uploads')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+# init SQLite + register project-tracking blueprint
+db.init_db()
+db.init_app(app)
+app.register_blueprint(projects.bp)
 
 
 # ─── Routes ───────────────────────────────────────────────
@@ -52,6 +61,7 @@ def upload_pdf():
             'filename': f.filename,
             'params': params_to_dict(p),
             'detected': detected.to_dict(),
+            'defaulted': debug.get('defaulted', {}),  # ฟิลด์ที่ใช้ค่า default (regex ไม่เจอ)
             'debug': debug,
             'any_detected': any_detected,
         }
@@ -130,6 +140,7 @@ def params_to_dict(p: fe.FarmParams) -> dict:
         # ตัวแปรสูตรระบบน้ำ
         'nipple_holes':           p.nipple_holes,
         'nipple_hanger_spacing':  p.nipple_hanger_spacing,
+        'water_overrides':        p.water_overrides,
         # ตัวแปรสูตรระบบ Heater
         'num_main_gas':           p.num_main_gas,
         'heater_model':           p.heater_model,
@@ -181,8 +192,9 @@ def dict_to_params(d: dict) -> fe.FarmParams:
         holes_per_tube   = int(d.get('holes_per_tube', 5)),
         auger_feet       = int(d.get('auger_feet', 385)),
         hanger_type      = str(d.get('hanger_type', 'plate')),
-        nipple_holes            = int(d.get('nipple_holes', 12)),
+        nipple_holes            = int(d.get('nipple_holes', 18) or 18),
         nipple_hanger_spacing   = float(d.get('nipple_hanger_spacing', 4.0)),
+        water_overrides         = dict(d.get('water_overrides') or {}),
         num_main_gas            = int(d.get('num_main_gas', 1) or 1),
         heater_model            = str(d.get('heater_model', 'AW250')),
         num_circ_fans           = int(d.get('num_circ_fans', 0) or 0),
@@ -225,8 +237,9 @@ def generate_to_buffer(p: fe.FarmParams, buf: io.BytesIO, include: set = None):
 
     if 'food_equipment' in include:
         Lf    = p.L_food
-        T_f   = math.ceil(Lf / fe.TUBE_LENGTH_M)
-        hg_f  = (math.floor(Lf / p.hanger_spacing) + 3) * p.pan_rows * p.num_barns
+        # ท่อ/แถว = ceil(ยาว ÷ 12ฟุต)  (ให้ตรงกับ calc_food_system REV.1)
+        T_f   = max(1, math.ceil(Lf / fe.TUBE_LENGTH_M))
+        hg_f  = math.ceil(((Lf / p.hanger_spacing) + 3) * p.pan_rows * p.num_barns)
         spr_f = math.ceil(Lf / 30) * p.pan_rows * p.num_barns + p.num_barns
         tube_code, _   = fe.TUBE_HOLE_CODES.get(p.holes_per_tube, fe.TUBE_HOLE_CODES[5])
         auger_code, _  = fe.AUGER_CODES.get(p.auger_feet, fe.AUGER_CODES[385])
@@ -254,7 +267,8 @@ def generate_to_buffer(p: fe.FarmParams, buf: io.BytesIO, include: set = None):
         Lw      = p.L_water
         holes_n = max(1, int(p.nipple_holes or 12))
         sp_w    = p.nipple_hanger_spacing or 4.0
-        T12     = math.ceil(p.nipples_per_line / holes_n)
+        # ท่อ/ไลน์ = ROUNDUP(ความยาว÷4.064) — คำนวณจากความยาวล้วน ไม่ขึ้นกับจำนวนรู
+        T12     = math.ceil(Lw / 4.064) if Lw > 0 else 0
         hg_w    = (math.floor(Lw / sp_w) + 3) * p.nipple_lines * p.num_barns
         Ybar    = math.ceil(Lw / 3)
         nip_code, _ = fe.NIPPLE_TUBE_HOLE_CODES.get(
@@ -268,7 +282,7 @@ def generate_to_buffer(p: fe.FarmParams, buf: io.BytesIO, include: set = None):
              ("จำนวนไลน์น้ำ",           f"{p.nipple_lines} ไลน์"),
              ("รูต่อท่อ 4 ม.",          f"{holes_n} รู  ({nip_code})"),
              ("ช่วงห่างจุดแขวน",         f"{sp_w} ม."),
-             (f"จำนวนท่อ {holes_n} รู/ไลน์", f"{T12} เส้น"),
+             ("จำนวนท่อ/ไลน์ (ROUNDUP L÷4.064)", f"{T12} เส้น"),
              ("จำนวนแกน Y-BAR/ไลน์",     f"{Ybar} เส้น"),
              ("จำนวนจุดแขวนทั้งหมด",     f"{hg_w} จุด"),
              ("รวม Nipple",              f"{p.total_nipples} ตัว")],
@@ -379,7 +393,27 @@ def preview_boq():
         if 'fan'             in include: result['fan']             = to_list(fe.calc_fan_system(p))
         if 'evaporation'     in include: result['evaporation']     = to_list(fe.calc_evap_system(p))
 
+        # ── ด่านตรวจ (soft): แนบ flags ต่อระบบ (ตอนนี้: ระบบอาหาร) ──
+        try:
+            import review_rules
+            review = review_rules.review_systems(data, result)
+            if review:
+                result['review'] = review   # frontend อ่านจาก previewData.review (ไม่ถือเป็นระบบ)
+        except Exception as _re:
+            print(f"[review] skipped: {_re}")
+
         return jsonify(result)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/formulas', methods=['GET'])
+def formulas_catalog():
+    """คืน catalog (รหัส/ชื่อ/หน่วย/สูตร/ตัวเลือก) สำหรับแท็บฐานข้อมูลสูตร
+    — derive จาก farm_estimator (single source) ดู formula_catalog.py"""
+    try:
+        import formula_catalog
+        return jsonify(formula_catalog.build_catalog())
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

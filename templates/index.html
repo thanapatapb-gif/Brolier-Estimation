@@ -6,7 +6,8 @@
 <title>Farm BOQ Estimation — Dashboard</title>
 <link rel="preconnect" href="https://rsms.me/">
 <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
-<link rel="stylesheet" href="/static/css/style.css?v=val6">
+<link rel="stylesheet" href="/static/css/style.css?v=fix4">
+<link rel="stylesheet" href="/static/css/projects.css?v=2">
 </head>
 <body>
 
@@ -23,6 +24,11 @@
     </div>
 
     <nav class="sidebar-nav">
+      <div class="nav-section-label">Projects</div>
+      <button type="button" class="nav-item" data-view="projects" data-title="โครงการทั้งหมด">
+        <span class="nav-icon">🏗️</span><span>ติดตามโครงการ</span>
+      </button>
+
       <div class="nav-section-label">Workspace</div>
       <button type="button" class="nav-item active" data-view="dashboard">
         <span class="nav-icon">▣</span><span>Dashboard</span>
@@ -309,14 +315,6 @@
           </div>
 
           <div class="choice-row">
-            <label>สกรูเกลียวอาหาร (ฟุต/ม้วน)</label>
-            <div class="choice-group" id="cg-auger">
-              <button type="button" class="choice-btn active" data-group="auger_feet" data-val="385">385 ฟุต</button>
-              <button type="button" class="choice-btn" data-group="auger_feet" data-val="390">390 ฟุต</button>
-            </div>
-          </div>
-
-          <div class="choice-row">
             <label>ชนิดจุดแขวนท่อ</label>
             <div class="choice-group" id="cg-hanger-type">
               <button type="button" class="choice-btn active" data-group="hanger_type" data-val="plate">แผ่นแขวนรอก 4.5 ซม.</button>
@@ -388,18 +386,18 @@
           </div>
 
           <div class="choice-row">
-            <label>ท่อพีวีซี 4 ม. — จำนวนรู</label>
-            <div class="choice-group choice-group-wrap" id="cg-nipple-holes">
+            <label>ท่อพีวีซี 4 ม. — จำนวนรู <span class="req-star" title="ต้องเลือกก่อน Export">*</span></label>
+            <div class="choice-group choice-group-wrap needs-choice" id="cg-nipple-holes">
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="8">8</button>
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="9">9</button>
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="10">10</button>
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="12">12</button>
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="14">14</button>
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="16">16</button>
-              <button type="button" class="choice-btn active" data-group="nipple_holes" data-val="18">18</button>
+              <button type="button" class="choice-btn" data-group="nipple_holes" data-val="18">18</button>
               <button type="button" class="choice-btn" data-group="nipple_holes" data-val="20">20</button>
             </div>
-            <div id="nipple-code-hint" style="font-size:11px;color:var(--gray-600);margin-top:4px;">รหัส: 2100101121</div>
+            <div id="nipple-code-hint" style="font-size:11px;color:var(--gray-600);margin-top:4px;">⚠ ยังไม่ได้เลือกจำนวนรู — ต้องเลือกก่อน Export</div>
           </div>
 
           <!-- Computed formula results -->
@@ -741,6 +739,15 @@
         <span>กำลังสร้างไฟล์...</span>
       </div>
       <button id="btn-reset" class="btn btn-ghost">อัพโหลดไฟล์ใหม่</button>
+
+      <div class="pj-attach-row">
+        <label class="pj-attach-label">บันทึก BOQ นี้เข้าโครงการ:</label>
+        <select id="pj-attach-select" class="pj-attach-select">
+          <option value="">— เลือกโครงการ —</option>
+        </select>
+        <button type="button" id="btn-attach-estimate" class="btn btn-outline">💾 บันทึกเข้าโครงการ</button>
+        <span id="pj-attach-msg" class="pj-attach-msg"></span>
+      </div>
     </div>
   </section>
 
@@ -777,6 +784,92 @@
     </div>
   </section>
 
+  <!-- ─── PROJECTS: Dashboard รวมทุกโครงการ ─── -->
+  <section id="section-projects" class="content-section hidden">
+    <div class="section-head">
+      <div>
+        <div class="section-title">ติดตามโครงการ</div>
+        <div class="section-subtitle">ภาพรวมความคืบหน้าโครงการก่อสร้างฟาร์มไก่ทั้งหมด — บันทึกบนเซิร์ฟเวอร์</div>
+      </div>
+      <div class="section-actions">
+        <button type="button" id="btn-new-project" class="btn btn-primary">＋ โครงการใหม่</button>
+      </div>
+    </div>
+
+    <div class="pj-kpi-row">
+      <div class="pj-kpi"><div class="pj-kpi-val" id="pj-kpi-total">0</div><div class="pj-kpi-label">โครงการทั้งหมด</div></div>
+      <div class="pj-kpi"><div class="pj-kpi-val" id="pj-kpi-active">0</div><div class="pj-kpi-label">กำลังก่อสร้าง</div></div>
+      <div class="pj-kpi pj-kpi-warn"><div class="pj-kpi-val" id="pj-kpi-late">0</div><div class="pj-kpi-label">ล่าช้ากว่าแผน</div></div>
+      <div class="pj-kpi pj-kpi-danger"><div class="pj-kpi-val" id="pj-kpi-issues">0</div><div class="pj-kpi-label">ปัญหาค้าง</div></div>
+    </div>
+
+    <div class="pj-toolbar">
+      <div class="choice-group" id="pj-filter">
+        <button type="button" class="choice-btn active" data-status="all">ทั้งหมด</button>
+        <button type="button" class="choice-btn" data-status="planning">วางแผน</button>
+        <button type="button" class="choice-btn" data-status="in_progress">กำลังก่อสร้าง</button>
+        <button type="button" class="choice-btn" data-status="on_hold">พักงาน</button>
+        <button type="button" class="choice-btn" data-status="done">เสร็จสิ้น</button>
+      </div>
+      <div class="pj-viewmode" id="pj-viewmode">
+        <button type="button" class="active" data-mode="cards">▤ การ์ด</button>
+        <button type="button" data-mode="timeline">▦ ไทม์ไลน์</button>
+      </div>
+      <input type="search" id="pj-search" class="pj-search" placeholder="ค้นหาชื่อ / ลูกค้า / รหัส…">
+    </div>
+
+    <div id="pj-list" class="pj-grid">
+      <div class="preview-empty">ยังไม่มีโครงการ — กด “＋ โครงการใหม่” เพื่อเริ่ม</div>
+    </div>
+
+    <div id="pj-timeline" class="pj-timeline hidden"></div>
+  </section>
+
+  <!-- ─── PROJECT DETAIL: รายโครงการ ─── -->
+  <section id="section-project-detail" class="content-section hidden">
+    <div id="pj-detail"><div class="preview-empty">กำลังโหลด…</div></div>
+  </section>
+
+  <!-- ─── Modal: ฟอร์มโครงการ ─── -->
+  <div id="pj-modal" class="pj-modal-backdrop hidden">
+    <div class="pj-modal">
+      <header class="pj-modal-head">
+        <h3 id="pj-modal-title">โครงการใหม่</h3>
+        <button type="button" id="pj-modal-close" class="val-close" aria-label="ปิด">×</button>
+      </header>
+      <div class="pj-modal-body">
+        <div class="pj-form-grid">
+          <label class="pj-field pj-col-2"><span>ชื่อโครงการ *</span><input type="text" id="pf-name" placeholder="เช่น ฟาร์มไก่เนื้อ อ.บ้านโป่ง"></label>
+          <label class="pj-field"><span>รหัสโครงการ</span><input type="text" id="pf-code" placeholder="เช่น PJ-2026-001"></label>
+          <label class="pj-field"><span>ลูกค้า</span><input type="text" id="pf-customer"></label>
+          <label class="pj-field"><span>สถานที่</span><input type="text" id="pf-site"></label>
+          <label class="pj-field"><span>จังหวัด</span><input type="text" id="pf-province"></label>
+          <label class="pj-field"><span>จำนวนโรงเรือน</span><input type="number" id="pf-house_count" min="1" value="1"></label>
+          <label class="pj-field"><span>กว้าง (ม.)</span><input type="number" id="pf-house_width" step="0.01" min="0"></label>
+          <label class="pj-field"><span>ยาว (ม.)</span><input type="number" id="pf-house_length" step="0.01" min="0"></label>
+          <label class="pj-field"><span>มูลค่าสัญญา (บาท)</span><input type="number" id="pf-contract_value" step="0.01" min="0"></label>
+          <label class="pj-field"><span>ผู้จัดการโครงการ</span><input type="text" id="pf-pm_name"></label>
+          <label class="pj-field"><span>สถานะ</span>
+            <select id="pf-status">
+              <option value="planning">วางแผน</option>
+              <option value="in_progress">กำลังก่อสร้าง</option>
+              <option value="on_hold">พักงาน</option>
+              <option value="done">เสร็จสิ้น</option>
+            </select>
+          </label>
+          <label class="pj-field"><span>วันเริ่ม</span><input type="date" id="pf-start_date"></label>
+          <label class="pj-field"><span>กำหนดเสร็จ</span><input type="date" id="pf-target_end_date"></label>
+          <label class="pj-field pj-col-2"><span>หมายเหตุ</span><textarea id="pf-notes" rows="2"></textarea></label>
+        </div>
+        <div id="pj-modal-error" class="error-box hidden"></div>
+      </div>
+      <footer class="pj-modal-foot">
+        <button type="button" id="pj-modal-cancel" class="btn btn-ghost">ยกเลิก</button>
+        <button type="button" id="pj-modal-save" class="btn btn-primary">บันทึก</button>
+      </footer>
+    </div>
+  </div>
+
   </main>
 </div><!-- /app-shell -->
 
@@ -788,8 +881,9 @@
   <div class="total-breakdown" id="total-breakdown"></div>
 </aside>
 
-<script src="/static/js/formulas.js?v=dash3"></script>
-<script src="/static/js/validation.js?v=val6"></script>
-<script src="/static/js/app.js?v=val6"></script>
+<script src="/static/js/formulas.js?v=fix2"></script>
+<script src="/static/js/validation.js?v=fix3"></script>
+<script src="/static/js/projects.js?v=3"></script>
+<script src="/static/js/app.js?v=fix8"></script>
 </body>
 </html>

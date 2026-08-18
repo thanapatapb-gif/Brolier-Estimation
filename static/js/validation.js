@@ -73,6 +73,14 @@
 
     // ── Cross-field consistency ──
     {
+      // จำนวนรู/ท่อ เปลี่ยนทุกโครงการ → ไม่มี default ต้องเลือก/กรอกเองก่อน Export
+      id: 'nipple-holes-required', severity: 'error', category: 'water',
+      check: (p) => num(p.nipple_lines) > 0 && num(p.nipple_holes) <= 0,
+      message: 'ยังไม่ได้เลือก "จำนวนรู/ท่อ" (nipple ต่อท่อ 4 ม.)',
+      hint: 'เลือกจำนวนรูในระบบน้ำ — ค่านี้เปลี่ยนทุกโครงการ ต้องอ่านจากแบบ',
+      targetInput: null, targetView: 'sys-water',
+    },
+    {
       id: 'water-pair', severity: 'error', category: 'water',
       check: (p) => num(p.nipple_lines) > 0 && num(p.nipples_per_line) <= 0,
       message: 'มีไลน์ Nipple แต่ไม่ได้ระบุจำนวน Nipple/ไลน์',

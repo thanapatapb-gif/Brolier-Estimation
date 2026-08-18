@@ -10,8 +10,8 @@ Usage:
 
 import re, math, sys, os
 from pathlib import Path
-from dataclasses import dataclass
-from typing import List, Tuple, Optional
+from dataclasses import dataclass, field
+from typing import List, Tuple, Optional, Dict
 
 import io
 import openpyxl
@@ -58,11 +58,13 @@ class FarmParams:
     # ── ตัวแปรสูตรระบบอาหาร (ผู้ใช้แก้ได้) ──
     hanger_spacing:  float = 3.0  # ช่วงห่างจุดแขวน (ม.) default 3 ม.
     holes_per_tube:  int   = 5    # จำนวนรูต่อท่อ 12 ฟุต (2/3/4/5)
-    auger_feet:      int   = 385  # ความยาวสกรูเกลียว ฟุต/ม้วน (385 หรือ 390)
+    auger_feet:      int   = 385  # ความยาวสกรูเกลียว ฟุต/ม้วน (คงที่ 385)
     hanger_type:     str   = "plate"  # "plate"=แผ่นแขวนรอก, "hook"=ตะขอเกลียวปล่อย
     # ── ตัวแปรสูตรระบบน้ำ (ผู้ใช้แก้ได้) ──
     nipple_holes:           int   = 18   # จำนวนรู/ท่อพีวีซีเหลี่ยม 1/2"x4064 มม. (8/9/10/12/14/16/18/20)
     nipple_hanger_spacing:  float = 3.0  # ช่วงห่างจุดแขวน water (ม.) default 3 ม. (ตามสูตรใหม่)
+    # override จำนวนรายการ "ท่อเมน 1"" ที่ต้องวัดจากแบบ (code → qty) — ว่าง = ใช้ค่าสูตร
+    water_overrides:        Dict[str, float] = field(default_factory=dict)
     # ── ตัวแปรสูตรระบบ Heater (ผู้ใช้แก้ได้) ──
     num_main_gas:  int   = 1        # จำนวนชุดเมนแก๊ส (default 1)
     heater_model:  str   = "AW250"  # AW250 (Electronic) | AD250 (Manual)
@@ -274,48 +276,74 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
         return None
 
     # ── ขนาดโรงเรือน ──
-    width, length = None, None
-    for pat in [r'Area\s*=\s*([\d.]+)\s*x\s*([\d.]+)',
-                r'([\d.]+)\s*x\s*([\d.]+)\s*m\b']:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m:
-            a, b = float(m.group(1)), float(m.group(2))
-            width, length = (a, b) if a < b else (b, a)
-            break
-
-    height = find([
-        r'Volume of House\s*=\s*[\d.]+\s*x\s*[\d.]+\s*x\s*([\d.]+)',
-        r'x\s*([\d.]+)\s*=\s*[\d,]+\.?\d*\s*m[³3]',
-        r'Section House\s*=\s*[\d.]+\s*x\s*([\d.]+)',
-    ])
+    # ลำดับความเชื่อถือ: "House Volume = ก x ย x สูง" ชัดเจนสุด (ให้ทั้ง กว้าง/ยาว/สูง)
+    # รองรับทั้ง "House Volume" และ "Volume of House"
+    width = length = height = None
+    _mvol = re.search(
+        r'(?:House\s*Volume|Volume\s*of\s*House)\s*=\s*'
+        r'([\d.]+)\s*[xX×]\s*([\d.]+)\s*[xX×]\s*([\d.]+)', text, re.IGNORECASE)
+    if _mvol:
+        a, b, h = float(_mvol.group(1)), float(_mvol.group(2)), float(_mvol.group(3))
+        width, length = (a, b) if a <= b else (b, a)   # ด้านสั้น=กว้าง, ยาว=ยาว
+        height = h
+    # fallback: "Area = ก x ย" (ระวัง — อาจไปจับ Area ของระบบอื่น จึงเป็นทางเลือกท้าย)
+    if width is None:
+        for pat in [r'Area\s*=\s*([\d.]+)\s*[xX×]\s*([\d.]+)',
+                    r'([\d.]+)\s*[xX×]\s*([\d.]+)\s*m\b']:
+            m = re.search(pat, text, re.IGNORECASE)
+            if m:
+                a, b = float(m.group(1)), float(m.group(2))
+                width, length = (a, b) if a <= b else (b, a)
+                break
+    if height is None:
+        height = find([
+            r'x\s*([\d.]+)\s*=\s*[\d,]+\.?\d*\s*m[³3]',
+            r'Section House\s*=\s*[\d.]+\s*[xX×]\s*([\d.]+)',
+        ])
 
     # ── ระบบอาหาร ──
-    _pan_rows      = find([r'Pan\s*[-–]\s*(\d+)\s*line',
-                            r'(\d+)\s*line.*pan',
-                            r'Pan.*?(\d+)\s*แถว'], cast=int)
-    _pans_per_row  = find([r'1\s*line\s*=\s*(\d+)\s*Pan',
-                            r'(\d+)\s*Pan.*?line',
-                            r'(\d+)\s*Pan\b'], cast=int)
+    # (1) บรรทัดพิสูจน์ "A x B = C Pan(s)" → A=จำนวนแถว, B=จาน/แถว (แม่นสุด ไม่กำกวม)
+    _pan_rows = _pans_per_row = None
+    _mpan = re.search(r'(\d+)\s*[xX×]\s*(\d+)\s*=\s*[\d,]+\s*Pans?\b', text, re.IGNORECASE)
+    if _mpan:
+        _pan_rows, _pans_per_row = int(_mpan.group(1)), int(_mpan.group(2))
+    # (2) fallback — รองรับพหูพจน์ "Pans -" และ "N line = M Pan"
+    if _pan_rows is None:
+        _pan_rows = find([r'Pans?\s*[-–]\s*(\d+)\s*line',
+                          r'(\d+)\s*lines?[^\n]*pan',
+                          r'Pan.*?(\d+)\s*แถว'], cast=int)
+    if _pans_per_row is None:
+        _pans_per_row = find([r'1\s*line\s*=\s*(\d+)\s*Pan',
+                              r'(\d+)\s*Pans?[^\n]*line'], cast=int)
 
     # ── ระบบน้ำ ──
-    _nipple_lines      = find([r'Nipple\s*[-–]\s*(\d+)\s*line',
-                                r'Nipple\s+(\d+)\s*line',
-                                r'(\d+)\s*line.*nipple'], cast=int)
-    _nipples_per_line  = find([r'1\s*line\s*=\s*(\d+)\s*Nipple',
-                                r'(\d+)\s*Nipple.*line',
-                                r'(\d+)\s*Nipple\b'], cast=int)
+    # (1) บรรทัดพิสูจน์ "A x B = C Nipple(s)" → A=ไลน์, B=นิปเปิล/ไลน์
+    _nipple_lines = _nipples_per_line = None
+    _mnip = re.search(r'(\d+)\s*[xX×]\s*(\d+)\s*=\s*[\d,]+\s*Nipples?\b', text, re.IGNORECASE)
+    if _mnip:
+        _nipple_lines, _nipples_per_line = int(_mnip.group(1)), int(_mnip.group(2))
+    if _nipple_lines is None:
+        _nipple_lines = find([r'Nipples?\s*[-–]\s*(\d+)\s*line',
+                              r'Nipples?\s+(\d+)\s*line',
+                              r'(\d+)\s*lines?[^\n]*nipple'], cast=int)
+    if _nipples_per_line is None:
+        _nipples_per_line = find([r'1\s*line\s*=\s*(\d+)\s*Nipple',
+                                  r'(\d+)\s*Nipples?[^\n]*line'], cast=int)
 
     # ── ระบบระบายอากาศ ──
-    _num_fans = find([r'No\.?\s*Fan\s*=\s*(\d+)',
-                      r'(\d+)\s*Set.*[Ff]an',
-                      r'[Ff]an.*?=\s*(\d+)'], cast=int)
+    # รองรับทั้ง "No. Fan = 14" และ "Number of Fans = 7 sets"
+    _num_fans = find([r'(?:No\.?\s*Fan|Number\s*of\s*Fans?)\s*=\s*(\d+)',
+                      r'(\d+)\s*[Ss]ets?[^\n]*[Ff]an',
+                      r'[Ff]ans?\s*=\s*(\d+)\s*[Ss]et'], cast=int)
 
     # ── ระบบทำความร้อน ──
-    # "No. Heater = 286.89/73.3= 4 set"  → ต้องการ 4
-    _num_heaters = find([r'No\.?\s*Heater\s*=\s*[\d./\s]+=\s*(\d+)\s*set',
-                          r'No\.?\s*Heater\s*=\s*(\d+)\s*set',
-                          r'(\d+)\s*[Ss]et\s*[Hh]eater',
-                          r'[Hh]eater.*?=\s*(\d+)\s*set'], cast=int)
+    # รองรับทั้ง "No. Heater = 286.89/73.3= 4 set" และ
+    #          "Number of Heaters = 158.4/73.3 = 2.16 ≈ 2 units"
+    # → จับเลขจำนวนเต็มที่อยู่ติดหน่วย set/unit (ไม่ใช่เลขคำนวณกลางทาง)
+    _num_heaters = find([
+        r'(?:No\.?\s*Heater|Number\s*of\s*Heaters?)\s*=[^\n]*?(\d+)\s*(?:sets?|units?|ชุด|ตัว)\b',
+        r'(\d+)\s*(?:sets?|units?)\s*[Hh]eater',
+        r'[Hh]eater[^\n]*?=[^\n]*?(\d+)\s*(?:sets?|units?)'], cast=int)
 
     # ── ไซโล ──
     _silo_ton = find([r'Silo\s+([\d.]+)\s*Ton',
@@ -337,7 +365,12 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
         r'|หมุนเวียนอากาศ'
     )
     # extract count: "Circulation Fan = 8 set" / "พัดลมหมุนเวียน 8 ตัว" / "= 8"
+    #   + ฟอร์แมตใหม่: "Total (2 sides) = 4 x 2 = 8 EA"  (เลขรวมอยู่คนละบรรทัดกับหัวข้อ)
     _num_circ_fans = find([
+        # ยอดรวม "Total (N sides) = ... = C EA"  → เอา C
+        r'Total\s*\([^)]*sides?\s*\)\s*=[^\n]*?(\d+)\s*EA\b',
+        # ข้ามบรรทัดจากหัวข้อ Circulation Fan ไปเลข "C EA"
+        rf'(?:{_CIRC_KEYWORD})[\s\S]{{0,80}}?(\d+)\s*EA\b',
         rf'(?:{_CIRC_KEYWORD})[^\n]{{0,30}}?=\s*(\d+)\s*(?:[Ss]et|SET|ชุด|ตัว|EA)',
         rf'(?:{_CIRC_KEYWORD})[^\n]{{0,30}}?=\s*(\d+)',
         rf'(?:{_CIRC_KEYWORD})[^\n]{{0,15}}?(\d+)\s*(?:[Ss]et|SET|ชุด|ตัว|EA)',
@@ -351,7 +384,15 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
     #   (B) "2 Side PAD  = 1.8x21x2 = 75.6 sq.m"                             (Vet farm format)
     #   (C) "Section PAD 2Side (Left and Right) = 2 x 15 x 2 = 60 sq.m"      (KPI region format)
     # ในรูป (B/C) เลขกลาง (middle) คือ "ความยาวต่อด้าน"
-    _evap_length = find([
+    # ── ฟอร์แมตใหม่: "Cooling Pad Area (N Sides) = N x L x H = area" ──
+    #   เลขในวงเล็บ = จำนวนด้าน, เลขกลางของ "N x L x H" = ความยาวต่อด้าน
+    _new_side = re.search(
+        r'(?:Cool\w*\s*)?Pad\s*Area\s*\(\s*(\d+)\s*Sides?\s*\)\s*='
+        r'\s*\d+\s*[xX×]\s*([\d.]+)\s*[xX×]\s*[\d.]+', text, re.IGNORECASE)
+    _new_side_count  = int(_new_side.group(1))   if _new_side else None
+    _new_side_length = float(_new_side.group(2)) if _new_side else None
+
+    _evap_length = _new_side_length if _new_side_length is not None else find([
         # (A) explicit "Length = N m"  — ใช้ (?![a-zA-Z]) กันจับ "mm" แบบผิด ๆ
         r'Cooling\s*PAD\s*System\s*Length\s*[=:]?\s*([\d.]+)\s*m(?![a-zA-Z])',
         r'PAD\s*Length\s*[=:]?\s*([\d.]+)\s*m(?![a-zA-Z])',
@@ -382,9 +423,12 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
         _m_angle = re.search(r'\b(45)\s*/\s*(45|15)\b', text)
     _evap_angle = f"{_m_angle.group(1)}/{_m_angle.group(2)}" if _m_angle else None
 
-    # SIDE count — รองรับ "2Side", "2 Side", "2-Side"
-    _m_sides = re.search(r'(?:PAD|Pad|Cooling)[^\n]{0,80}?(\d+)\s*[-\s]?\s*[Ss]ide', text)
-    _evap_sides = int(_m_sides.group(1)) if _m_sides else None
+    # SIDE count — ฟอร์แมตใหม่ "(N Sides)" ก่อน แล้วค่อย fallback "2Side/2 Side/2-Side"
+    if _new_side_count is not None:
+        _evap_sides = _new_side_count
+    else:
+        _m_sides = re.search(r'(?:PAD|Pad|Cooling)[^\n]{0,80}?(\d+)\s*[-\s]?\s*[Ss]ide', text)
+        _evap_sides = int(_m_sides.group(1)) if _m_sides else None
 
     # ── PAD FRONT (ด้านหน้า) ──
     # รูปแบบที่รองรับ:
@@ -394,8 +438,15 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
     #   "Front PAD ... 16 m"
     _evap_length_front = 0.0
     _evap_sides_front  = 0
+    # (A0) ฟอร์แมตใหม่: "Cooling Pad Area (Front) = L x H = area"  → 1 ด้าน, L=ตัวแรก
+    _m_front0 = re.search(
+        r'(?:Cool\w*\s*)?Pad\s*Area\s*\(\s*Front\s*\)\s*=\s*([\d.]+)\s*[xX×]\s*[\d.]+',
+        text, re.IGNORECASE)
+    if _m_front0:
+        _evap_length_front = float(_m_front0.group(1))
+        _evap_sides_front  = 1
     # (A) "Section PAD (Front) = H x L x N = area"  — 3-part form (N sides)
-    _m_front = re.search(
+    _m_front = None if _m_front0 else re.search(
         r'(?:Section\s*PAD\s*\(\s*Front\s*\)|Front\s*PAD|PAD\s*\(\s*Front\s*\)|PAD\s*Front)'
         r'[^\n=]*?=\s*[\d.]+\s*[xX×]\s*([\d.]+)\s*[xX×]\s*(\d+)',
         text, re.IGNORECASE
@@ -403,7 +454,7 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
     if _m_front:
         _evap_length_front = float(_m_front.group(1))
         _evap_sides_front  = int(_m_front.group(2))
-    else:
+    elif not _m_front0:
         # (B) "Section PAD (Front) = H x L = area"  — 2-part form (assume 1 side)
         _m_front2 = re.search(
             r'(?:Section\s*PAD\s*\(\s*Front\s*\)|Front\s*PAD|PAD\s*\(\s*Front\s*\)|PAD\s*Front)'
@@ -426,6 +477,21 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
 
     _has_evap = (_evap_length is not None) or (_evap_length_front > 0) or bool(re.search(r'Cooling\s*[Pp][Aa][Dd]|Evaporat', text))
 
+    # ── เช็กช่วงค่าสมเหตุผล — ค่าที่หลุดช่วง = ถือว่าอ่านไม่ได้ (กันเลขมั่วจาก regex) ──
+    def _clamp(v, lo, hi):
+        return v if (v is not None and lo <= v <= hi) else None
+    width             = _clamp(width, 3, 60)
+    length            = _clamp(length, 8, 400)
+    height            = _clamp(height, 1.5, 8)
+    _pan_rows         = _clamp(_pan_rows, 1, 12)
+    _pans_per_row     = _clamp(_pans_per_row, 20, 600)
+    _nipple_lines     = _clamp(_nipple_lines, 1, 20)
+    _nipples_per_line = _clamp(_nipples_per_line, 30, 3000)
+    _num_fans         = _clamp(_num_fans, 1, 80)
+    _num_heaters      = _clamp(_num_heaters, 1, 40)
+    _silo_ton         = _clamp(_silo_ton, 1, 200)
+    _num_circ_fans    = _clamp(_num_circ_fans, 1, 200)  # 0/ไม่เจอ → None (ให้ default 0 ทีหลัง)
+
     # ── สร้าง Detection flags ──
     detected = FarmDetection(
         dimensions = (width is not None and length is not None),
@@ -437,6 +503,26 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
         circulation_fan = _has_circ_fan,
         evaporation = _has_evap,
     )
+
+    # ── ติดตามว่าฟิลด์ไหน "ใช้ค่า default" (regex อ่านไม่เจอ → None) ──
+    # ใช้บอก frontend ว่าค่าไหนเป็นค่าปลอม เพื่อล็อก BOQ จนกว่าจะยืนยัน
+    # key = ชื่อฟิลด์ตรงกับ params_to_dict() / input ใน frontend
+    defaulted = {
+        'width':                width is None,
+        'length':               length is None,
+        'height':               height is None,
+        'pan_rows':             _pan_rows is None,
+        'pans_per_row':         _pans_per_row is None,
+        'nipple_lines':         _nipple_lines is None,
+        'nipples_per_line':     _nipples_per_line is None,
+        'num_fans':             _num_fans is None,
+        'num_heaters':          _num_heaters is None,
+        'silo_ton':             _silo_ton is None,
+        'num_circ_fans':        _num_circ_fans is None,
+        'evap_length_per_side': not _evap_length,
+        'evap_sides':           _evap_sides is None,
+        'evap_angle':           _evap_angle is None,
+    }
 
     # ── Apply defaults สำหรับค่าที่ไม่พบ ──
     params = FarmParams(
@@ -471,6 +557,7 @@ def extract_pdf_params(pdf_path: str, max_pages: int = 5, return_debug: bool = F
             'pages_scanned': len(text_parts),
             'text_length': len(text),
             'has_text_layer': len(text.strip()) > 20,
+            'defaulted': defaulted,         # ฟิลด์ไหนใช้ค่า default (regex ไม่เจอ)
             'raw_text': text[:4000],        # ส่งเฉพาะ 4000 ตัวแรกให้ไม่ยาวเกิน
             'normalized_text': norm[:4000],
             'keywords_found': {
@@ -507,7 +594,6 @@ TUBE_HOLE_CODES = {
 AUGER_CODES = {
     # auger_feet/Roll  → (product_code, description)
     385: ("2090101003F", "MODEL20/054 AUGER สกรูเกลียว 55 มม. 385'/Roll"),
-    390: ("2090101000F", "6820-390 สกรูเกลียว 55 มม. (เกลียวห่าง 390'/ม้วน)"),
 }
 
 # ความยาวท่อส่งอาหาร 12 ฟุต ≈ 3.6576 ม.
@@ -605,186 +691,139 @@ def _pick_closest_cabinet(ratio: int, cabinet_map: dict, key_builder=None):
 
 
 def calc_food_system(p: FarmParams) -> List[Item]:
-    L   = p.L_food          # ความยาวไลน์อาหาร (override > main)
-    H   = p.H_food          # ความสูงไลน์อาหาร
-    W   = p.W_food          # ความกว้างที่เกี่ยวข้องกับระบบอาหาร
-    R   = p.pan_rows        # จำนวนแถว
-    N   = p.num_barns       # จำนวนโรงเรือน
-    sp  = p.hanger_spacing  # ช่วงห่างจุดแขวน (ม.) — ผู้ใช้กำหนดได้
+    """ระบบให้อาหารแบบจาน KPI — สูตร REV.1 (สูตรไก่เนื้อ REV.1 040826, ชีท Feed line)
+    ทุกจำนวนอิงสูตรในไฟล์ Excel REV.1 โดยตรง (verified ตรงเลขทุกช่อง)
 
-    # ── ท่อส่งอาหาร 12 ฟุต ──
-    # คำนวณจากความยาวโรงเรือน เท่านั้น ไม่ขึ้นกับจำนวนรูที่เจาะ
-    # (จำนวนรู → เปลี่ยนแค่รหัสสินค้า/รายละเอียด ไม่เปลี่ยนจำนวนท่อ)
-    T = math.ceil(L / TUBE_LENGTH_M)   # จำนวนท่อ/แถว
+    การ map ตัวแปร:
+        D3 ความยาวที่ติดตั้งจริง  = p.L_food
+        D6 จำนวนแถว              = p.pan_rows
+        D7 ช่วงห่างจุดแขวน        = p.hanger_spacing
+        D8 จำนวนโรงเรือน          = p.num_barns
+        D9 ท่อส่งอาหาร/แถว         = ceil(L_food / 12ft)  (คำนวณจากความยาวโรงเรือน)
+        จาน (D35) = ท่อรวม × รู   (ตามสูตร ไม่ใช่เลขพิมพ์มือ)
+        สกรู (D46) = 385 × แถว × หลัง  (ตามสูตร)
+    """
+    L   = p.L_food          # D3 ความยาวที่ติดตั้งจริง
+    H   = p.H_food          # D5 ความสูง
+    R   = p.pan_rows        # D6 จำนวนแถว
+    N   = p.num_barns       # D8 จำนวนโรงเรือน
+    sp  = p.hanger_spacing  # D7 ช่วงห่างจุดแขวน
+    holes = max(1, int(p.holes_per_tube))   # จำนวนรู/ท่อ (สำหรับคิดจาน)
+    is_plate = (p.hanger_type == "plate")   # D14 สวิตช์แผ่นแขวนรอก
 
-    # เลือกรหัสและรายละเอียดท่อตามจำนวนรูที่ผู้ใช้เลือก
-    tube_code, tube_desc = TUBE_HOLE_CODES.get(
-        p.holes_per_tube, TUBE_HOLE_CODES[5])
+    def ceilm(x, m=1):
+        return int(math.ceil(x / m) * m)
 
-    # เลือกรหัสและรายละเอียดสกรูเกลียวตามฟุต/ม้วนที่ผู้ใช้เลือก
-    auger_code, auger_desc = AUGER_CODES.get(
-        p.auger_feet, AUGER_CODES[385])
+    # ── ค่าฐานตามสูตร REV.1 ──
+    tpr    = max(1, math.ceil(L / TUBE_LENGTH_M))    # D9 ท่อ/แถว = ceil(ยาว ÷ 12ฟุต)
+    hg     = ceilm(((L / sp) + 3) * R * N)            # D10 จุดแขวนรวม
+    tubes  = tpr * R * N                              # D45 ท่อรวม
+    spring = ceilm(L / 30) * (R * N) + N              # D42 สปริงดึงสลิง
+    winch  = R * N                                    # D47 กว้าน
+    motor  = R * N                                    # D20 มอเตอร์
+    hopper = R                                        # D58 ถังฮอปเปอร์ (= จำนวนแถว)
+    pans   = tubes * holes                            # D35 จาน = ท่อรวม × รู
+    hook   = (4 * R * N) + N                          # D21 ตะขอแขวนรอก
+    plate_qty = (hg + 2 * R * N) if is_plate else 0   # D29 แผ่นแขวนรอก (× D14)
 
-    # จำนวนจุดแขวนทั้งหมด  →  (floor(L/sp)+3) × R × N
-    hg = (math.floor(L / sp) + 3) * R * N
-
-    # สปริงดึงสลิง  →  ceil(L/30) × R × N + N
-    spr = math.ceil(L / 30) * R * N + N
-
-    # จำนวนจานรวม = pans_per_row × แถว × โรงเรือน  (มาจาก PDF/ผู้ใช้)
-    total_pans = p.pans_per_row * R * N
+    # รหัส/รายละเอียดท่อ + สกรู เปลี่ยนตามตัวเลือกผู้ใช้ (คงคุณสมบัติเดิม)
+    tube_code, tube_desc = TUBE_HOLE_CODES.get(p.holes_per_tube, TUBE_HOLE_CODES[5])
+    auger_code, auger_desc = AUGER_CODES.get(p.auger_feet, AUGER_CODES[385])
 
     def a(seq, code, desc, qty, unit, note=""):
-        return Item(seq, code, desc, qty, unit, note)
+        return Item(seq, code, desc, int(qty), unit, note)
 
     items = [
-        # ── สลิงและรอก ──
         a( 1,"1054010007","ลวดสลิงเหล็ก 3 มม. 7x7 แบบอ่อน (200 ม./ม้วน)",
-           (H*hg)+(15*R*N), "เมตร",
-           "=(ความสูงxจุดแขวน)+(15xแถวxโรงเรือน)"),
-        a( 2,"1054010001","ลวดสลิงเหล็ก 1/16\" (1ขด/500ม.)",
-           (L+5)*R*N, "เมตร",
-           "=(ความยาว+5)xแถวxโรงเรือน"),
-        a( 3,"1054010009","ลวดสลิงเหล็ก 3/16\" (1ขด:200ม.)",
-           (L+25)*R*N, "เมตร",
-           "=(ความยาว+25)xแถวxโรงเรือน"),
-        a( 4,"2120201000","รอกพลาสติก 4.5 cm. พร้อมหูแขวน",
-           hg+(2*R*N), "ตัว",
-           "=จุดแขวน+(2xแถวxโรงเรือน)"),
-        a( 5,"2120202000","รอกใหญ่ 9 cm",
-           (4*R*N)+N, "ตัว",
-           "=(4xแถวxโรงเรือน)+โรงเรือน"),
-        a( 6,"2120203000","รอกพลาสติกร่องคู่สีแดง",
-           (math.ceil(L/30)+1)*R*N+N, "ตัว",
-           "=[(L/30)+1]xแถวxโรงเรือน+โรงเรือน"),
-        a( 7,"1076030001","คลิปลัดสลิง 1/4\"",
-           14*R*N, "ตัว",
-           "=14xแถวxโรงเรือน"),
-        a( 8,"1076030003","คลิปลัดสลิง 3/16\"",
-           hg+(5*R*N), "ตัว",
-           "=จุดแขวน+(5xแถวxโรงเรือน)"),
-        a( 9,"2091904000","สปริงดึงสลิง",
-           spr, "ตัว",
-           "=[ceil(L/30)xแถวxโรงเรือน]+โรงเรือน"),
-        a(10,"2091905000","คลิปสกรูผ่าร่อง 1/16\"",
-           (spr*2)+(5*N), "ตัว",
-           "=(สปริงx2)+(5xโรงเรือน)"),
-        a(11,"2091908000","แผ่นปรับระดับสลิง 1.5x32x102 มม.",
-           hg+(2*R*N), "แผ่น",
-           "=จุดแขวน+(2xแถวxโรงเรือน)"),
-        a(12,"2091909000","ลวดแขวนท่อชอร์ไทม์",
-           hg+(2*R*N), "อัน",
-           "=จุดแขวน+(2xแถวxโรงเรือน)"),
-        # ── จุดแขวน: เลือก plate (แผ่นแขวนรอก) หรือ hook (ตะขอเกลียวปล่อย) ──
-        # อ้างอิงสูตรต้นฉบับ Excel: เลือกได้แค่ตัวเดียว อีกตัว qty = 0
-        a(13,"2120201002","แผ่นแขวนรอก 4.5 ซม. (ไม่พับ) 1.5x2.5x100 มม.",
-           hg+(2*R*N) if p.hanger_type == "plate" else 0, "ตัว",
-           "=จุดแขวน+(2xแถวxโรงเรือน)" if p.hanger_type == "plate"
-           else "ไม่ใช้ (เลือกตะขอเกลียวปล่อยแทน)"),
-        a(14,"1074020345","สกรูหัวหกเหลี่ยมปลายสว่าน มีแหวนรอง #14x1\"",
-           hg+(2*R*N) if p.hanger_type == "plate" else 0, "ตัว",
-           "=แผ่นแขวนรอก" if p.hanger_type == "plate"
-           else "ไม่ใช้ (มากับแผ่นแขวนรอก)"),
-        a(15,"2120408000","ตะขอเกลียวปล่อย 3\" #16",
-           hg+(2*R*N) if p.hanger_type == "hook" else 0, "ตัว",
-           "=จุดแขวน+(2xแถวxโรงเรือน)" if p.hanger_type == "hook"
-           else "ไม่ใช้ (เลือกแผ่นแขวนรอกแทน)"),
-
-        # ── มอเตอร์และกว้าน ──
-        a(16,"1057160006","มอเตอร์เกียร์ TRANSTECNO 1/2HP 4P 220/380V 3PH",
-           R*N, "ตัว",
-           "=แถวxโรงเรือน"),
-        a(17,"2079900003","แผ่นแขวนมอเตอร์ 111x124 มม.",
-           R*N, "อัน",
-           "=แถวxโรงเรือน"),
-        a(18,"2120101002F","WINCH H-3000B RED",
-           R*N, "ตัว",
-           "=แถวxโรงเรือน"),
-        a(19,"2091912001","หน้าแปลนยึดกว้าน 1:41",
-           R*N, "อัน",
-           "=แถวxโรงเรือน"),
-        a(20,"2091913000","มือหมุนกว้านรุ่นเจดีย์",
-           math.ceil(R/2)*N, "อัน",
-           "=(แถว/2)xโรงเรือน"),
-
-        # ── ตะขอและสกรู ──
-        a(21,"2120407000","ตะขอแขวนรอก 5/16\" เกลียว 5\" มีแหวนรอง",
-           (4*R*N)+N, "ตัว",
-           "=(4xแถวxโรงเรือน)+โรงเรือน"),
-        a(22,"1074020130","สกรูหัวหกเหลี่ยมชุบ 3/8\" x 2 1/2\"",
-           (4*R*N)+N, "ตัว"),
-        a(23,"1074020269","สกรูหัวหกเหลี่ยมชุบ M8x1.25x15 มม.",
-           (4*R*N)+N, "ตัว"),
-        a(24,"1075040041","น๊อตหัวหกเหลี่ยมชุบ 5/16\"",
-           (4*R*N)+N, "ตัว"),
-        a(25,"1075040039","น๊อตหัวหกเหลี่ยมชุบ 3/8\"",
-           ((4*R*N)+N) + ((spr*2)+(5*N)), "ตัว",
-           "=สกรู 1074020130 + คลิป 2091905000"),
-        a(26,"1076020048","แหวนอีแปะเหล็กชุบ 5/16\"",
-           (4*R*N)+N, "ตัว"),
-        a(27,"1095010007","เกลียวเร่งสลิง 3/8\"",
-           R*N+N, "ตัว"),
-
-        # ── ถังและจาน ──
-        a(28,"2090701000","ถังฮอบเปอร์ชอร์ไทม์ 80 กก.",
-           R*N, "ถัง",
-           "=แถวxโรงเรือน"),
-        a(29,"2090801000","ก้นถังฮอบเปอร์ชอร์ไทม์ 80 กก.",
-           R*N, "อัน"),
-        a(30,"2091602000","ชุดเพลาขับสกรูเกลียว",
-           R*N, "ชุด"),
-        a(31,"2093307000","จานคอนโทรลแพน Double Protection",
-           R*N, "ชุด",
-           "=แถวxโรงเรือน (Proximity switch)"),
-        a(32,"2093304100","จานอาหารสีแดง KPI-46",
-           total_pans, "จาน",
-           f"={p.pans_per_row} จาน/แถว × {R} แถว × {N} โรงเรือน"),
-        a(33,"2093304206","ตะแกรงครอบจานอาหารไก่เนื้อ KPI-46",
-           total_pans, "อัน"),
-        a(34,"2093304500","กรวยอาหารไก่ KPI-46",
-           total_pans, "อัน"),
-        a(35,"2093304400","ลิ้นปิด-เปิดอาหารไก่ KPI-46",
-           total_pans, "อัน"),
-        a(36,"2093304601","ฝาครอบกรวยอาหารไก่ KPI-46",
-           total_pans, "ฝา"),
-        a(37,"2093304700","เกลียวปรับอาหารไก่ KPI-46",
-           total_pans, "อัน"),
-        a(38,"2091901000","แคล้มตัวยูรัดท่อส่งอาหาร 1 3/4\"",
-           T*R*N+(4*R*N), "อัน",
-           "=(T+4)xแถวxโรงเรือน"),
-
-        # ── ท่อส่งอาหารและสกรูเกลียว ──
-        # ท่อ: จำนวน = ceil(L / 12ft), รหัส/รายละเอียดเปลี่ยนตามจำนวนรูที่เลือก
-        a(39, tube_code, tube_desc,
-           T*R*N, "เส้น",
-           f"=ceil({L}/3.66 ม.) × {R} แถว × {N} โรงเรือน = {T*R*N} เส้น"),
-        # สกรูเกลียว: รหัส/รายละเอียดเปลี่ยนตามฟุต/ม้วนที่เลือก
-        a(40, auger_code, auger_desc,
-           p.auger_feet*R*N, "ฟุต",
-           f"={p.auger_feet} ฟุต × {R} แถว × {N} โรงเรือน"),
-        a(41,"2070204504","แป๊บสี่เหลี่ยมโปร่ง 2\"x4\"x2 มม. 6 ม. ชุบG",
-           2*R*N, "เส้น"),
-        a(42,"2090901000","กล่องปรับระดับอาหาร",
-           R*N, "ตัว"),
-        a(43,"2070008084","ขารับกล่องปรับระดับอาหาร",
-           R*N, "ตัว"),
-        a(44,"1044020018","สายยางใสรูใน 1/4\"",
-           hg*0.07 + (R*N)*2*0.14, "เมตร"),
+           ceilm((H * hg) + (15 * R * N), 10), "เมตร",
+           "=(ความสูง×จุดแขวน)+(15×แถว×โรงเรือน)"),
+        a( 2,"1057160006",'มอเตอร์เกียร์ "TRANSTECNO" 1/2HP 4P 220/380V 3PH',
+           motor, "ตัว", "=แถว×โรงเรือน"),
+        a( 3,"2120407000",'ตะขอแขวนรอก 5/16" เกลียว 5" มีแหวนรอง',
+           hook, "ตัว", "=(4×แถว×โรงเรือน)+โรงเรือน"),
+        a( 4,"1074020130",'สกรูหัวหกเหลี่ยมชุบ 3/8" x 2 1/2"',
+           (4 * winch) + N, "ตัว", "=(4×กว้าน)+โรงเรือน"),
+        a( 5,"1074020269","สกรูหัวหกเหลี่ยมชุบ M8x1.25x15 มม.",
+           (4 * motor) + N, "ตัว", "=(4×มอเตอร์)+โรงเรือน"),
+        a( 6,"1075040041",'น๊อตหัวหกเหลี่ยมชุบ 5/16"',
+           hook, "ตัว", "=ตะขอแขวนรอก"),
+        a( 7,"1075040039",'น๊อตหัวหกเหลี่ยมชุบ 3/8"',
+           ((4 * winch) + N) + ((spring * 2) + (5 * N)), "ตัว",
+           "=สกรู 3/8 + คลิปสกรูผ่าร่อง"),
+        a( 8,"1076020048",'แหวนอีแปะเหล็กชุบ 5/16"',
+           hook, "ตัว", "=ตะขอแขวนรอก"),
+        a( 9,"1095010007",'เกลียวเร่งสลิง 3/8"',
+           hopper + N, "ตัว", "=ถังฮอปเปอร์+โรงเรือน"),
+        a(10,"1044020018",'สายยางใสรูใน 1/4"',
+           ceilm((hg * 0.07) + (spring * 0.14), 1), "เมตร",
+           "=(จุดแขวน×0.07)+(สปริง×0.14)"),
+        a(11,"2120201002","แผ่นแขวนรอก 4.5 ซม. (ไม่พับ) 1.5x2.5x100 มม.",
+           plate_qty, "ตัว",
+           "=จุดแขวน+(2×แถว×โรงเรือน)" if is_plate else "ไม่ใช้ (เลือกตะขอเกลียวปล่อย)"),
+        a(12,"1074020345",'สกรูหัวหกเหลี่ยมปลายสว่านมีแหวนรอง #14x1"',
+           plate_qty, "ตัว", "=แผ่นแขวนรอก"),
+        a(13,"2070204504",'แป๊บสี่เหลี่ยมโปร่ง 2"x4"x2 มม. 6 ม. ชุบG',
+           2 * R * N, "เส้น", "=2×แถว×โรงเรือน"),
+        a(14,"2091902000","ลูกตุ้มเหล็กหล่อเหนียว",
+           hopper, "ลูก", "=ถังฮอปเปอร์"),
+        a(15,"2079900003","แผ่นแขวนมอเตอร์ 111x124 มม.",
+           motor, "อัน", "=มอเตอร์"),
+        a(16,"2093307000","จานคอนโทรลแพน Double Protection",
+           R * N, "ชุด", "=แถว×โรงเรือน"),
+        a(17,"2093304100","จานอาหารสีแดง KPI-46",
+           pans, "จาน", f"=ท่อรวม {tubes} × {holes} รู"),
+        a(18,"2093304206","ตะแกรงครอบจานอาหารไก่เนื้อ KPI-46",
+           pans, "อัน", "=จานอาหาร"),
+        a(19,"2093304500","กรวยอาหารไก่ KPI-46",
+           pans, "อัน", "=จานอาหาร"),
+        a(20,"2093304400","ลิ้นปิด-เปิดอาหารไก่ KPI-46",
+           pans, "อัน", "=จานอาหาร"),
+        a(21,"2093304601","ฝาครอบกรวยอาหารไก่ KPI-46",
+           pans, "ฝา", "=จานอาหาร"),
+        a(22,"2093304700","เกลียวปรับอาหารไก่ KPI-46",
+           pans, "อัน", "=จานอาหาร"),
+        a(23,"2091901000",'แคล้มตัวยูรัดท่อส่งอาหาร 1 3/4"',
+           tubes + (R * N * 4), "อัน", "=ท่อรวม+(4×แถว×โรงเรือน)"),
+        a(24,"2091904000","สปริงดึงสลิง",
+           spring, "ตัว", "=[ceil(L/30)×แถว×โรงเรือน]+โรงเรือน"),
+        a(25,"2091905000",'คลิปสกรูผ่าร่อง 1/16"',
+           (spring * 2) + (5 * N), "ตัว", "=(สปริง×2)+(5×โรงเรือน)"),
+        a(26,"2120203000","รอกพลาสติกร่องคู่สีแดง",
+           (ceilm(L / 30) + 1) * R * N + N, "ตัว",
+           "={[(L/30)+1]×แถว×โรงเรือน}+โรงเรือน"),
+        a(27,"2091803000", tube_desc,
+           tubes, "เส้น", f"=ท่อ/แถว {tpr} × {R} แถว × {N} โรงเรือน"),
+        a(28, auger_code, auger_desc,
+           p.auger_feet * R * N, "ฟุต", f"={p.auger_feet} × แถว × โรงเรือน"),
+        a(29,"2120101002F","WINCH H-3000B RED",
+           winch, "ตัว", "=แถว×โรงเรือน"),
+        a(30,"2120202000","รอกใหญ่ 9 cm",
+           (4 * R * N) + N, "ตัว", "=(4×แถว×โรงเรือน)+โรงเรือน"),
+        a(31,"2120201000","รอกพลาสติก 4.5 cm. พร้อมหูแขวน",
+           hg + (2 * R * N), "ตัว", "=จุดแขวน+(2×แถว×โรงเรือน)"),
+        a(32,"2091908000","แผ่นปรับระดับสลิง 1.5 x 32 x 102 มม.",
+           hg + (2 * R * N), "แผ่น", "=จุดแขวน+(2×แถว×โรงเรือน)"),
+        a(33,"2091909000","ลวดแขวนท่อชอร์ไทม์",
+           hg + (2 * R * N), "อัน", "=จุดแขวน+(2×แถว×โรงเรือน)"),
+        a(34,"1076030001",'คลิปลัดสลิง 1/4"',
+           14 * R * N, "ตัว", "=14×แถว×โรงเรือน"),
+        a(35,"1076030003",'คลิปลัดสลิง 3/16"',
+           hg + (5 * R * N), "ตัว", "=จุดแขวน+(5×แถว×โรงเรือน)"),
+        a(36,"2091912001","หน้าแปลนยึดกว้าน 1:41",
+           winch, "ตัว", "=กว้าน"),
+        a(37,"1054010001",'ลวดสลิงเหล็ก 1/16" (1 ขด/500 ม.)',
+           ceilm((L + 5) * R * N, 10), "เมตร", "=(ความยาว+5)×แถว×โรงเรือน"),
+        a(38,"1054010009",'ลวดสลิงเหล็ก 3/16" (1 ขด : 200 ม.)',
+           ceilm((L + 25) * R * N, 10), "เมตร", "=(ความยาว+25)×แถว×โรงเรือน"),
+        a(39,"2091913000","มือหมุนกว้านรุ่นเจดีย์",
+           ceilm(R / 2) * N, "อัน", "=(แถว/2)×โรงเรือน"),
+        a(40,"2090701022","ถังฮอปเปอร์ชอไทม์ 80 กก. Manual (Super Dyma)",
+           hopper, "EA", "=จำนวนแถว"),
+        a(41,"2030900061F","DOL 26 Sensor CA-P-M18-NF-CR-SCR-B-2T",
+           N, "EA", "=จำนวนโรงเรือน"),
+        a(42,"2040403000","ตู้ควบคุมระบบอาหารแบบสกรู 1:3 M. 0.5 HP 3PH",
+           N, "EA", "=จำนวนโรงเรือน"),
     ]
-
-    # ── ตู้ควบคุมระบบอาหาร (ตาม HP มอเตอร์ + จำนวนไลน์) ──
-    # มอเตอร์ TRANSTECNO 1/2HP 3PH → ใช้ตู้ 0.5HP 3PH
-    # จำนวนไลน์รวม = R × N → ratio 1:(R×N)
-    total_lines = R * N
-    cab_code, cab_desc, is_exact, matched_ratio = _pick_closest_cabinet(
-        total_lines, FEEDING_CABINET_CODES,
-        key_builder=lambda r: (0.5, '3PH', r),
-    )
-    cab_note = ("" if is_exact
-                else f"* Used for quotation purposes only (ต้องการ 1:{total_lines} แต่ใช้ 1:{matched_ratio})")
-    items.append(
-        Item(45, cab_code, cab_desc, N, "EA", cab_note)
-    )
     return items
 
 
@@ -858,8 +897,16 @@ NIPPLE_TUBE_HOLE_CODES[10] = ("2100101003", "ท่อพีวีซีเห�
 NIPPLE_TUBE_HOLE_CODES[12] = ("2100101007", "ท่อพีวีซีเหลี่ยม 1/2\"x4064 มม. เจาะ 12 รู + N")
 NIPPLE_TUBE_HOLE_CODES[14] = ("2100101007", "ท่อพีวีซีเหลี่ยม 1/2\"x4064 มม. เจาะ 14 รู + N")
 NIPPLE_TUBE_HOLE_CODES[16] = ("2100101014", "ท่อพีวีซีเหลี่ยม 1/2\"x4064 มม. เจาะ 16 รู + N")
-NIPPLE_TUBE_HOLE_CODES[18] = ("2100101121", "ท่อพีวีซีเหลี่ยม 1/2\"x4064 มม. เจาะ 18 รู + N (Lubing)")
+NIPPLE_TUBE_HOLE_CODES[18] = ("2100101054", "ท่อพีวีซีเหลี่ยม 1/2\"x4064 มม. เจาะ 18 รู + N")
 NIPPLE_TUBE_HOLE_CODES[20] = ("2100101101", "ท่อพีวีซีเหลี่ยม 1/2\"x4064 มม. เจาะ 20 รู + N")
+
+# ── ท่อเมนน้ำ 1" + อุปกรณ์ (ไฮไลต์ส้มใน Drinking REV.0) ──
+# คำนวณตามสูตรเป็นค่าเริ่มต้น แต่ "วัดจากแบบ" ได้ → กรอกทับผ่าน water_overrides ในหน้าตรวจ
+WATER_MAIN_PIPE_CODES = {
+    "2100102008", "1035020034", "1035060019", "1035050088", "1035050013",
+    "1035100008", "1035110011", "1035150010", "1234110012", "1234060004",
+    "1089010042", "1089010044", "2101401000", "2092020604F",
+}
 
 
 def calc_water_system(p: FarmParams) -> List[Item]:
@@ -877,7 +924,12 @@ def calc_water_system(p: FarmParams) -> List[Item]:
     N  = p.num_barns                            # D8
 
     holes_n = max(1, int(p.nipple_holes or 18))
-    T_nip   = math.ceil(p.nipples_per_line / holes_n)   # D9
+    # D9 ท่อพีวีซีเหลี่ยม 1/2"x4064มม. — คำนวณจาก "ความยาวติดตั้งจริง" ล้วน ๆ
+    # (ไม่ขึ้นกับจำนวนรูที่เลือก — รูมีผลแค่กับรหัสสินค้า/จำนวนถ้วยน้ำ)
+    #   ท่อ/ไลน์ = ROUNDUP(L ÷ 4.064)
+    #   ท่อรวม   = ท่อ/ไลน์ × (จำนวนแถว + 2) × จำนวนโรงเรือน   ("+2" = ท่อสำรอง/เผื่อ)
+    tubes_per_line = math.ceil(L / 4.064) if L > 0 else 0
+    total_tubes    = tubes_per_line * (R + 2) * N
     Ybar    = math.ceil(L / 3)                          # D10
     hg      = (math.floor(L / sp) + 3) * R * N          # D11
     hanger_flag = 1 if p.hanger_type == "plate" else 0  # D13
@@ -905,7 +957,7 @@ def calc_water_system(p: FarmParams) -> List[Item]:
 
     items = [
         a( 1,"1054010007","ลวดสลิงเหล็ก 3 มม. 7x7 แบบอ่อน(200 ม./ม้วน)",
-           (L+5)*R*N, "เมตร","=(L+5)×R×N"),
+           math.ceil((L+5)*R*N/10.0)*10, "เมตร","=ceil((L+5)×R×N ,10)"),
         a( 2,"1033160003","หางปลาไหลประปา 1/2\"",
            eel, "ตัว","=(3×R×N)+N"),
         a( 3,"2051703001","ท่อพีวีซี 1/2\" x 4 ม. สีขาว",
@@ -982,11 +1034,11 @@ def calc_water_system(p: FarmParams) -> List[Item]:
         a(36,"2101510112","สายนํ้าพีวีซีไส้เชือกขนาด 1/2\"(สีเขียวอ่อน)(100 เมตร/ม้วน)",
            math.ceil(H*R*N), "เมตร","=ceil(H×R×N)"),
         a(37, nip_code, nip_desc,
-           T_nip*R*N, "เส้น",
-           f"=T×R×N (T={T_nip}, {holes_n}รู, nipples={p.nipples_per_line}/ไลน์)"),
+           total_tubes, "เส้น",
+           f"=ROUNDUP(L÷4.064)×(แถว+2)×โรงเรือน (ท่อ/ไลน์={tubes_per_line}, {holes_n}รู)"),
         a(39,"2100803002","ถ้วยที่ให้น้ำไก่เล็กขาเดี่ยว-ท่อเหลี่ยม",
-           holes_n * T_nip * R * N, "อัน",
-           f"={holes_n}×ท่อเหลี่ยม"),
+           holes_n * total_tubes, "อัน",
+           f"={holes_n}×ท่อเหลี่ยม ({total_tubes} เส้น)"),
         a(40,"2101510017","support รับรางสายไฟ",
            8*N, "อัน","=8×N"),
         a(41,"2101401000","มิเตอร์วัดน้ำ ขนาด 1\"",
@@ -1002,7 +1054,7 @@ def calc_water_system(p: FarmParams) -> List[Item]:
         a(46,"1035130004","แคล้มรัดท่อพีวีซี 1\"",
            40*N, "ตัว","=40×N"),
         a(47,"2101003001","ข้อต่อตรงพีวีซี 3/4\"บานหัว 2 ข้างเหลี่ยม 70มม.",
-           (T_nip*R*N) + (4*N*R), "ตัว","=ท่อเหลี่ยม+(4×N×R)"),
+           total_tubes + (4*N*R), "ตัว","=ท่อเหลี่ยม+(4×N×R)"),
         a(48,"1035160005","ปลั๊กอุดพีวีซี 1\" เกลียวนอก",
            3*N, "ตัว","=3×N"),
         a(49,"2101102000","แคล้มยึดท่อพีวีซี  3/4\"  (เหลี่ยมไม่ผ่าร่อง)",
@@ -1020,7 +1072,7 @@ def calc_water_system(p: FarmParams) -> List[Item]:
         a(55,"1076030002","คลิปรัดสลิง 1/8\"",
            hg + (5*N*R), "ตัว","=hg+(5×N×R)"),
         a(56,"1054010001","ลวดสลิงเหล็ก 1/16\" (1ขด/500ม.)",
-           (L+5)*R*N, "เมตร","=(L+5)×R×N"),
+           math.ceil((L+5)*R*N/10.0)*10, "เมตร","=ceil((L+5)×R×N ,10)"),
         a(57,"2120601000","เชือกไนล่อน HIGH TENACITY POLYSTER RPOE 3mm. WHITE (200 M/ม้วน) (1 M = 1 EA)",
            math.ceil((H*hg) + (5*R*N)), "เมตร","=ceil((H×hg)+(5×R×N))"),
         a(58,"2091919000","แผ่นดึงสลิงกันไก่เหยียบพลาสติก",
@@ -1040,6 +1092,20 @@ def calc_water_system(p: FarmParams) -> List[Item]:
         a(65,"1016070004","สปริงขดลวด 2 mm รู 16 mm ยาว 200 mm",
            press_reg, "อัน","=Pressure regulator (R×N)"),
     ]
+
+    # ── ท่อเมน 1": ถ้าผู้ใช้กรอกค่าวัดจากแบบมา (water_overrides) → ใช้ค่านั้นแทนสูตร ──
+    ov = p.water_overrides or {}
+    if ov:
+        for it in items:
+            code = str(it.code)
+            if code in WATER_MAIN_PIPE_CODES and code in ov:
+                try:
+                    v = float(ov[code])
+                    if v >= 0:
+                        it.qty = int(round(v))
+                        it.note = (it.note + "  [กรอกจากแบบ]").strip()
+                except (ValueError, TypeError):
+                    pass
     return items
 
 
@@ -1531,7 +1597,8 @@ def write_summary(ws, p: FarmParams):
 
     holes_n  = max(1, int(p.nipple_holes or 12))
     sp_w     = p.nipple_hanger_spacing or 4.0
-    water_T  = math.ceil(p.nipples_per_line / holes_n) if p.nipples_per_line > 0 else 0
+    # ท่อ/ไลน์ = ROUNDUP(ความยาว÷4.064) — คำนวณจากความยาวล้วน ไม่ขึ้นกับจำนวนรู
+    water_T  = math.ceil(Lw / 4.064) if Lw > 0 else 0
     water_hg = ((math.floor(Lw / sp_w) + 3) * p.nipple_lines * p.num_barns
                 ) if (Lw > 0 and sp_w > 0) else 0
 
@@ -1573,7 +1640,7 @@ def write_summary(ws, p: FarmParams):
             ("รวม Nipple / Total",         f"{p.total_nipples} ตัว"),
             ("รูต่อท่อ 4 ม.",              f"{holes_n} รู  ({nip_code})"),
             ("ช่วงห่างจุดแขวน",            f"{sp_w} ม."),
-            (f"จำนวนท่อ {holes_n} รู/ไลน์", f"{water_T} เส้น"),
+            ("จำนวนท่อ/ไลน์ (ROUNDUP L÷4.064)", f"{water_T} เส้น"),
             ("จำนวนจุดแขวนทั้งหมด",        f"{water_hg} จุด"),
         ]),
         ("ระบบระบายอากาศ / Ventilation", [
@@ -1776,7 +1843,8 @@ def generate(pdf_path: str, output_path: Optional[str] = None) -> str:
     Lw       = p.L_water
     holes_n  = max(1, int(p.nipple_holes or 12))
     sp_w     = p.nipple_hanger_spacing or 4.0
-    T12      = math.ceil(p.nipples_per_line / holes_n)
+    # ท่อ/ไลน์ = ROUNDUP(ความยาว÷4.064) — คำนวณจากความยาวล้วน ไม่ขึ้นกับจำนวนรู
+    T12      = math.ceil(Lw / 4.064) if Lw > 0 else 0
     hg_water = (math.floor(Lw / sp_w) + 3) * p.nipple_lines * p.num_barns
     Ybar     = math.ceil(Lw / 3)
     nip_code, _ = NIPPLE_TUBE_HOLE_CODES.get(holes_n, NIPPLE_TUBE_HOLE_CODES[12])
@@ -1789,7 +1857,7 @@ def generate(pdf_path: str, output_path: Optional[str] = None) -> str:
          ("จำนวนไลน์น้ำ",             f"{p.nipple_lines} ไลน์"),
          ("รูต่อท่อ 4 ม.",            f"{holes_n} รู  ({nip_code})"),
          ("ช่วงห่างจุดแขวน",           f"{sp_w} ม."),
-         (f"จำนวนท่อ {holes_n} รู/ไลน์", f"{T12} เส้น"),
+         ("จำนวนท่อ/ไลน์ (ROUNDUP L÷4.064)", f"{T12} เส้น"),
          ("จำนวนแกน Y-BAR/ไลน์",       f"{Ybar} เส้น"),
          ("จำนวนจุดแขวนทั้งหมด",       f"{hg_water} จุด"),
          ("รวม Nipple",                f"{p.total_nipples} ตัว")],
